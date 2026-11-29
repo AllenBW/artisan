@@ -390,8 +390,12 @@ def main() -> None:
     archive, remote = folder / 'archive', folder / 'archive-remote.git'
     if archive.exists():
         git = find_tool('git') or 'git'
+        git_errors: list[str] = []
         def git_out(*args: str, repo: Path = archive) -> str:
-            return subprocess.run([git, '-C', str(repo), *args], capture_output=True, text=True, check=False).stdout
+            r = subprocess.run([git, '-C', str(repo), *args], capture_output=True, text=True, check=False)
+            if r.returncode != 0: # said in the report: an empty answer must not read as an empty archive
+                git_errors.append(f'git {" ".join(args[:2])} in {repo.name}: exit {r.returncode} {r.stderr.strip()[:160]}')
+            return r.stdout
         files = set(git_out('ls-tree', '-r', '--name-only', 'HEAD', repo=remote).splitlines())
         rep.check('roast archive', 'test roast committed and pushed', bool(alog_p) and f'roasts/{alog_p.name}' in files,
             f'{len(files)} files in the remote')
@@ -400,6 +404,7 @@ def main() -> None:
             f"{sum(1 for f in files if f.startswith('roasts/'))} roasts")
         stats['archive_commits'] = git_out('log', '--oneline', repo=remote).splitlines()[:5]
         rep.check('roast archive', 'nothing left uncommitted', not git_out('status', '--porcelain').strip(), git_out('status', '--porcelain')[:200])
+        rep.check('roast archive', 'git answered every query', not git_errors, f'{git}: {"; ".join(git_errors[:3])}' if git_errors else git)
 
     if stats.get('speed', 0) and stats['speed'] <= 1:
         rep.check('driver', 'DROP auto-detected (real-time roast)', stats['marks_auto'].get('DROP', False))

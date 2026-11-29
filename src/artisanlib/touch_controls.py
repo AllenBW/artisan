@@ -8,7 +8,9 @@
 #
 # Also keeps the bottom of the window clear of an auto-hidden taskbar and offers a roast screen display preset.
 #
-# Configuration (QSettings group 'TouchControls'): enabled, step, bottomSafeMargin, presetVersion
+# Also places the heating element buttons and the readings (Artisan's LCD column) in a row under the top row.
+#
+# Configuration (QSettings group 'TouchControls'): enabled, step, bottomSafeMargin, presetVersion, layoutVersion
 
 # LICENSE
 # This program or module is free software: you can redistribute it and/or modify
@@ -32,7 +34,7 @@ from typing import override, Final, Any, TYPE_CHECKING
 from PyQt6.QtCore import Qt, QObject, QEvent, QTimer, QSettings, pyqtSignal
 from PyQt6.QtGui import QAction
 from PyQt6.QtWidgets import (QApplication, QWidget, QFrame, QLabel, QPushButton, QVBoxLayout, QHBoxLayout, QGridLayout,
-    QSizePolicy, QMessageBox, QScrollArea)
+    QBoxLayout, QSizePolicy, QMessageBox, QScrollArea)
 
 from artisanlib.roast_assist import RoastAssist
 
@@ -54,6 +56,9 @@ COMMIT_DELAY_MS: Final[int] = 700 # -/+ taps within this time are combined into 
 CONFIRM_TIMEOUT_MS: Final[int] = 3000 # a write not confirmed within this time is shown as not confirmed
 TASKBAR_PX: Final[int] = 48 # height of the Windows 11 taskbar that an auto-hidden taskbar shows over the window
 PRESET_VERSION: Final[int] = 1 # bump to offer the display preset again on existing profiles
+# bump to apply the layout defaults (apply_layout_defaults) once more on existing profiles. 1: sliders hidden, as the
+# panel's presets and -/+ set fan and drum, and the readings in the row under the top row
+LAYOUT_VERSION: Final[int] = 1
 MODBUS_WRITE: Final = re.compile(r'write\w*\(\s*\[\s*(\d+)\s*,\s*(\d+)') # slave and register of a MODBUS write command
 
 _instance: 'TouchControls|None' = None
@@ -332,6 +337,7 @@ class TouchControls(QObject): # pyright: ignore[reportGeneralTypeIssues]
         step = int(settings.value('step', DEFAULT_STEP, type=int))
         self.fixed_margin = int(settings.value('bottomSafeMargin', -1, type=int)) # -1: automatic
         preset_version = int(settings.value('presetVersion', 0, type=int))
+        layout_version = int(settings.value('layoutVersion', 0, type=int))
         settings.endGroup()
 
         mm = px_per_mm(aw)
@@ -368,15 +374,20 @@ class TouchControls(QObject): # pyright: ignore[reportGeneralTypeIssues]
             if config['slider'] < len(aw.eventsliderdescriptionscale) and aw.eventsliderfactors[config['slider']] == 10:
                 aw.eventsliderdescriptionscale[config['slider']] = config['label_scale']
 
-        # the heating element buttons in the empty part of the top row, right after the toolbar: anchored there, they
-        # don't move when the phase LCDs further right change width (as they do with START); the row grows to fit
-        # touch-sized buttons
-        index = aw.level1layout.indexOf(aw.phasesLCDsFrame)
-        if index >= 1: # after the stretch before the phase LCDs
-            aw.level1layout.insertWidget(index - 1, self.assist.elements_bar)
-            aw.level1frame.setFixedHeight(max(aw.level1frame.minimumHeight(), int(round(9 * mm)) + 7 + 12 + 6)) # + the row's margins
+        # a second row right under the top row: the heating element buttons on the left, the readings (ET, BT, their
+        # RoR, the extra channels) side by side on the right. The readings were a column right of the graph (View >
+        # Readings): up here they take no width from the graph, and the top row keeps its room for the toolbar, the
+        # phase LCDs and the roast level. The row has a fixed height, so nothing in it ever resizes the graph
+        self.strip = self.make_strip(mm)
+        main_layout = aw.main_widget.layout()
+        if isinstance(main_layout, QBoxLayout):
+            main_layout.insertWidget(main_layout.indexOf(aw.level1frame) + 1, self.strip)
+        self.readings_always_on()
+        if layout_version < LAYOUT_VERSION:
+            self.apply_layout_defaults()
+            settings.setValue('TouchControls/layoutVersion', LAYOUT_VERSION)
 
-        # part of the main layout, right of the LCDs (a dock widget would be placed by the window state restored before)
+        # part of the main layout, right of the graph (a dock widget would be placed by the window state restored before)
         aw.midlayout.addWidget(self.panel)
         self.panel.setVisible(self.enabled and bool(self.sections))
         self.assist.elements_bar.setVisible(not self.panel.isHidden())
@@ -408,9 +419,83 @@ class TouchControls(QObject): # pyright: ignore[reportGeneralTypeIssues]
         self.timer.start(500)
         self.refresh()
 
+    # the row under the top row: element buttons left, readings right
+    def make_strip(self, mm:float) -> QFrame:
+        aw = self.aw
+        strip = QFrame()
+        strip.setObjectName('readingsStrip')
+        row = QHBoxLayout(strip)
+        margins = aw.level1layout.contentsMargins()
+        row.setContentsMargins(margins.left(), 0, margins.right() + int(round(2 * mm)), 0)
+        row.setSpacing(0)
+        row.addWidget(self.assist.elements_bar, 0, Qt.AlignmentFlag.AlignVCenter)
+        row.addStretch(1)
+        # Artisan's LCD column turned on its side: the same LCDs, updated and clickable (curve on/off, tare) as before
+        lcds = aw.lcdFrame.layout()
+        if isinstance(lcds, QBoxLayout):
+            lcds.setDirection(QBoxLayout.Direction.LeftToRight)
+            lcds.setSpacing(int(round(4 * mm)))
+            lcds.setContentsMargins(0, 0, 0, 0)
+            for i in range(lcds.count()):
+                item = lcds.itemAt(i)
+                w = item.widget() if item is not None else None
+                if w is not None:
+                    lcds.setAlignment(w, Qt.AlignmentFlag.AlignVCenter)
+        aw.midlayout.removeWidget(aw.lcdFrame)
+        aw.lcdFrame.setParent(strip)
+        aw.lcdFrame.setContentsMargins(0, 0, 0, 0)
+        aw.lcdFrame.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
+        row.addWidget(aw.lcdFrame, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.strip_min_height = int(round(9 * mm)) + 2 * int(round(mm)) # the touch-sized element buttons
+        strip.setFixedHeight(max(self.strip_min_height, aw.lcdFrame.sizeHint().height()))
+        return strip
+
+    # fixed height, so that the graph below is never resized by what the row shows; it only follows the LCDs' own size
+    # (Config > Colors > LCDs, decimals, more extra channels)
+    def fit_strip(self) -> None:
+        height = max(self.strip_min_height, self.aw.lcdFrame.sizeHint().height())
+        if self.strip.height() != height:
+            self.strip.setFixedHeight(height)
+
+    # the readings are always shown: View > Readings is gone, as is its shortcut X (a stray key press hid them)
+    def readings_always_on(self) -> None:
+        aw = self.aw
+        aw.readingsAction.setShortcut('')
+        aw.readingslcdsflags = [1, 1, 1] # shown off, while ON and while recording
+        aw.showLCDs(changeDefault=False)
+
+    # layout defaults of this build, applied once per LAYOUT_VERSION (they stay changeable): the sliders hidden, as
+    # the panel sets fan and drum; View > Sliders still shows them, and that choice is then kept
+    def apply_layout_defaults(self) -> None:
+        aw = self.aw
+        aw.eventslidersflags = [0, 0, 0] # hidden off, while ON and while recording
+        aw.hideSliders(changeDefault=False)
+        # the custom buttons row too, when all it holds are the panel's Run/Stop (Fan On, Fan Off, ...): the panel clicks
+        # those buttons itself, which works as well while they are hidden. View > Buttons shows them again
+        panel_labels = {label for s in self.sections for label in s.labels.values()}
+        labels = {b.text().replace('\n', ' ').strip() for b in aw.buttonlist}
+        if self.sections and labels and labels <= panel_labels:
+            aw.extraeventsbuttonsflags = [0, 0, 0]
+            aw.hideExtraButtons(changeDefault=False)
+
+    # the readings of the channels the panel shows itself (the fan and drum drives' actual speed) are left out of the
+    # readings row while the panel is shown: the same number three times over is noise while roasting
+    def hide_duplicate_readings(self) -> None:
+        aw = self.aw
+        if self.panel.isHidden():
+            return
+        names = {s.name.lower() for s in self.sections}
+        names |= {str(aw.qmc.etypes[s.n]).lower() for s in self.sections if s.n < len(aw.qmc.etypes)}
+        for i in range(min(len(aw.qmc.extradevices), len(aw.extraLCDframe1))):
+            for frame, name in ((aw.extraLCDframe1[i], aw.qmc.extraname1[i]), (aw.extraLCDframe2[i], aw.qmc.extraname2[i])):
+                if frame.isVisible() and aw.qmc.device_name_subst(name).strip().lower() in names:
+                    frame.setVisible(False)
+
     def refresh(self) -> None:
         self.ensure_menu()
         self.keep_toolbar_compact()
+        self.hide_duplicate_readings()
+        self.fit_strip()
         self.assist.refresh() # also records the element state at CHARGE when the panel is hidden
         if self.panel.isVisible():
             for s in self.sections:
@@ -436,6 +521,8 @@ class TouchControls(QObject): # pyright: ignore[reportGeneralTypeIssues]
     # the View menu is rebuilt on a UI mode change; add the actions again when they are missing
     def ensure_menu(self) -> None:
         menu = self.aw.viewMenu
+        if menu is not None and self.aw.readingsAction in menu.actions():
+            menu.removeAction(self.aw.readingsAction) # the readings are always shown, in the row under the top row
         if menu is not None and self.action not in menu.actions():
             menu.addSeparator()
             menu.addAction(self.action)

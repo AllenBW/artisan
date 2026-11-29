@@ -192,7 +192,7 @@ class Driver:
                 self.check(aw.modbus.write_retries > 0 and all(w[3] for w in dropped),
                     f'writes left unanswered once got through on the automatic repeat ({aw.modbus.write_retries} repeated, {len(dropped)} writes to {sorted(self.write_drops)})')
 
-        # the heating elements: the buttons in the top row, the logged on periods and their lanes on the graph
+        # the heating elements: the buttons in the row under the top row, the logged on periods and their lanes on the graph
         def elements_check(phase: str, expected: list[bool], periods_per_element: list[int] | None = None) -> None:
             from artisanlib import touch_controls
             assist = touch_controls._instance.assist if touch_controls._instance is not None else None # noqa: SLF001
@@ -202,14 +202,15 @@ class Driver:
             assist.refresh()
             buttons = [b.isChecked() for b in assist.element_buttons]
             texts = [b.text().replace('\n', ' ') for b in assist.element_buttons]
-            in_top_row = assist.elements_bar.parentWidget() is aw.level1frame
+            strip = getattr(touch_controls._instance, 'strip', None) # noqa: SLF001
+            in_top_row = strip is not None and assist.elements_bar.parentWidget() is strip # the row under the top row
             # the buttons stay where they are while their time text changes (a moving target is easy to miss)
             places = [b.mapTo(aw, b.rect().topLeft()).x() for b in assist.element_buttons]
             self.element_places = getattr(self, 'element_places', None) or places
             self.check(places == self.element_places, f'elements {phase}: buttons in place ({places}, first seen at {self.element_places})')
             self.record('elements', phase=phase, buttons=buttons, texts=texts)
             self.check(buttons == expected and assist.elements == expected and in_top_row,
-                f'elements {phase}: {texts} (expected {expected}, in the top row: {in_top_row})')
+                f'elements {phase}: {texts} (expected {expected}, in the row under the top row: {in_top_row})')
             if periods_per_element is not None:
                 periods = assist.lanes.periods()
                 counts = [len(p) for p in periods]
@@ -502,6 +503,45 @@ class Driver:
             self.check(grind is not None and grind.text() == '12.5', f"'Start from last' fills the grind ({grind.text() if grind else None})")
             self.tap(dlg.findChild(QPushButton, 'tasting_close'), 'tasting_close')
 
+        # this build's layout: the readings in the row under the top row (no View > Readings), the sliders hidden until
+        # View > Sliders shows them; the panel sets fan and drum. The test then shows them, to drag them as well
+        def layout_defaults() -> None:
+            from artisanlib import touch_controls
+            strip = getattr(touch_controls._instance, 'strip', None) # noqa: SLF001
+            self.check(strip is not None and aw.lcdFrame.isVisible() and aw.lcdFrame.parentWidget() is strip,
+                f'readings shown in the row under the top row (visible: {aw.lcdFrame.isVisible()})')
+            menu = aw.viewMenu.actions() if aw.viewMenu is not None else []
+            self.check(aw.readingsAction not in menu and aw.readingsAction.shortcut().isEmpty(), 'no View > Readings, no shortcut X')
+            self.check(not aw.sliderDock.isVisible() and aw.eventslidersflags == [0, 0, 0],
+                f'sliders hidden by default (flags {aw.eventslidersflags})')
+            self.check(not aw.extrabuttondialogs.isVisible(), 'Fan/Drum On/Off buttons hidden: the panel has Run/Stop')
+            shown = [aw.qmc.device_name_subst(n) for i, n in enumerate(aw.qmc.extraname2[:len(aw.qmc.extradevices)])
+                if aw.extraLCDframe2[i].isVisible()]
+            self.check(not {'drum', 'air', 'fan'} & {s.strip().lower() for s in shown},
+                f'drive speeds not repeated in the readings row (shown: {shown})')
+        def show_sliders() -> None: # after START, which applies the sliders' visibility for recording
+            self.check(not aw.sliderDock.isVisible(), 'sliders still hidden while recording')
+            aw.showSliders(changeDefault=False)
+            QApplication.processEvents()
+            self.check(aw.sliderDock.isVisible(), 'View > Sliders shows them')
+
+        # the roast archive commits and pushes in the background after saves and tastings (after a debounce): wait
+        # until it is idle and the remote has what was committed, for up to two minutes
+        def archive_synced() -> bool:
+            from artisanlib import roast_archive
+            archive = roast_archive._instance # noqa: SLF001
+            if archive is None or time.time() - self.step_started > 120:
+                return True
+            if time.time() - self.step_started < 10 or archive.lock.locked() or archive.timer.isActive() or archive.pending:
+                return False
+            import subprocess
+            def head(repo: str) -> str:
+                git = archive.git or 'git'
+                return subprocess.run([git, '-C', repo, 'rev-parse', 'HEAD'], capture_output=True, text=True, check=False).stdout.strip()
+            remote = str(Path(archive.repo).parent / 'archive-remote.git')
+            local = head(archive.repo)
+            return bool(local) and local == head(remote)
+
         def check_window() -> None:
             g = aw.frameGeometry()
             screen = aw.screen()
@@ -521,11 +561,13 @@ class Driver:
             ('ON', once(lambda: self.tap(aw.buttonONOFF, 'ON'))),
             ('sampling', wait(5)),
             ('elements at ON', once(lambda: elements_check('at ON (all on for a new roast)', [True, True, True]))),
+            ('layout defaults', once(layout_defaults)),
             ('guide preheat', once(lambda: guide_check('preheat', 'Preheat', 'ET'))),
             ('START', once(lambda: self.tap(aw.buttonSTARTSTOP, 'START', touch=False))),
             ('recording', wait(6)),
-            ('fan on', once(lambda: self.tap(self.extra_button('Fan On'), 'Fan On'))),
-            ('drum on', once(lambda: self.tap(self.extra_button('Drum On'), 'Drum On', touch=False))),
+            ('show sliders', once(show_sliders)),
+            ('fan on', once(lambda: self.tap(self.panel('touch_fan_on'), 'Fan On'))),
+            ('drum on', once(lambda: self.tap(self.panel('touch_drum_on'), 'Drum On', touch=False))),
             ('fan 30', once(lambda: self.drag(aw.slider1, 'fan slider', 30))),
             ('drum 50', once(lambda: self.drag(aw.slider2, 'drum slider', 50))),
             ('charge preset', once(lambda: self.panel_taps(['assist_charge'], 'fan slider', 120, [(23, 8193, 1200)]))),
@@ -577,8 +619,8 @@ class Driver:
             ('tiles after drop', once(lambda: tiles_check('after drop', 'OUT weigh', attention='assist_weigh'))),
             ('weigh out', once(weigh_out)),
             ('panel drum stop', once(lambda: self.panel_taps(['touch_drum_off'], 'drum slider', 30, [(22, 8192, 1)]))),
-            ('drum off', once(lambda: self.tap(self.extra_button('Drum Off'), 'Drum Off'))),
-            ('fan off', once(lambda: self.tap(self.extra_button('Fan Off'), 'Fan Off', touch=False))),
+            ('drum off', once(lambda: self.tap(self.panel('touch_drum_off'), 'Drum Off'))),
+            ('fan off', once(lambda: self.tap(self.panel('touch_fan_off'), 'Fan Off', touch=False))),
             ('settle off', wait(3)),
             ('OFF', once(lambda: self.tap(aw.buttonONOFF, 'OFF'))),
             ('autosave', wait(5)),
@@ -586,7 +628,7 @@ class Driver:
             ('layout after OFF', once(lambda: layout_check('after OFF'))),
             ('tasting', once(tasting_entry)),
             ('tasting recall', once(tasting_recall)),
-            ('archive sync', wait(15)), # the roast archive commits and pushes after saves and tastings
+            ('archive sync', archive_synced), # the roast archive commits and pushes after saves and tastings
             ('writes', once(writes_check)),
             ('finish', once(finish)),
         ]

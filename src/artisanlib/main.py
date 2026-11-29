@@ -3495,9 +3495,12 @@ class ApplicationWindow(QMainWindow):
         self.roastLevelValue.setMinimumHeight(30)
         roastLevelFont = QFont(self.roastLevelValue.font())
         roastLevelFont.setBold(True)
-        # wide enough for the longest level and for the countdown in the label above it, so that nothing moves as they change
-        self.roastLevelValue.setMinimumWidth(max(QFontMetrics(roastLevelFont).boundingRect(text).width()
-            for text in (' Past Full City ', '»Full City 00:00')) + 12)
+        roastLevelMetrics = QFontMetrics(roastLevelFont)
+        # a fixed size, wide enough for the longest level and for the countdown in the label above it: their texts change
+        # with every reading, and a badge that changed size with them would lay out the whole top row again each time
+        roastLevelWidth = max(roastLevelMetrics.boundingRect(text).width() for text in (' Past Full City ', '»Full City 00:00', '»Past 00:00')) + 12
+        self.roastLevelValue.setFixedWidth(roastLevelWidth)
+        self.roastLevelLabel.setFixedSize(roastLevelWidth, roastLevelMetrics.height())
         roastLevelVBox = QVBoxLayout()
         roastLevelVBox.addWidget(self.roastLevelLabel)
         roastLevelVBox.addWidget(self.roastLevelValue)
@@ -7664,7 +7667,10 @@ class ApplicationWindow(QMainWindow):
     def showRoastLevel(self) -> None:
         show = self.qmc.flagstart and self.qmc.roastLevelFlag
         if show:
-            need = self.level1frame.minimumSizeHint().width()
+            # the row at its preferred widths: the plot toolbar can shrink below its own, but only by folding its buttons
+            # behind an overflow arrow, which the badge must never cause. The badge has a fixed size, so this gives the
+            # same answer whether it is shown or not, and it is not switched on and off with each reading
+            need = self.level1frame.sizeHint().width()
             if self.roastLevelFrame.isHidden():
                 need += self.roastLevelFrame.sizeHint().width()
             show = need <= self.level1frame.width()

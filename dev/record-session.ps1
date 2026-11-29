@@ -42,7 +42,9 @@ $sidecar = Join-Path $OutDir "session-$stamp.json"
 $inputs = @('-f', 'gdigrab', '-framerate', "$Fps", '-draw_mouse', '1', '-i', 'desktop')
 if (-not $NoAudio) {
     if (-not $Mic) {
-        $listing = & ffmpeg -hide_banner -list_devices true -f dshow -i dummy 2>&1 | Out-String
+        # ffmpeg lists the devices on stderr: merged by cmd, as Windows PowerShell would turn each line into an error
+        # record, and with $ErrorActionPreference Stop the first of them would end the script
+        $listing = cmd /c 'ffmpeg -hide_banner -list_devices true -f dshow -i dummy 2>&1' | Out-String
         $m = [regex]::Match($listing, '"([^"]+)" \(audio\)')
         if ($m.Success) { $Mic = $m.Groups[1].Value } else { Write-Warning 'No microphone found, recording screen only.'; $NoAudio = $true }
     }

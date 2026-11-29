@@ -179,6 +179,9 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
         self.guide = QLabel()
         self.guide.setObjectName('assist_guide')
         self.guide.setWordWrap(True)
+        # wraps within the width the panel's controls give it, never widening the panel: a wider panel narrows the graph,
+        # which Artisan then redraws in full, and the guide's lines change length with every reading
+        self.guide.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.guide.setTextFormat(Qt.TextFormat.RichText)
         self.guide.setMinimumHeight(int(round(16 * mm)))
         self.guide.setStyleSheet(f'QLabel#assist_guide {{ font-size: {int(h * 0.36)}px; padding: {int(mm)}px; border-radius: 8px;'
