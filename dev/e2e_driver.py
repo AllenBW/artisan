@@ -524,6 +524,8 @@ class Driver:
             aw.showSliders(changeDefault=False)
             QApplication.processEvents()
             self.check(aw.sliderDock.isVisible(), 'View > Sliders shows them')
+            # the slider column moves everything right of it, deliberately: the element buttons' places are taken anew
+            self.element_places = None
 
         # the roast archive commits and pushes in the background after saves and tastings (after a debounce): wait
         # until it is idle and the remote has what was committed, for up to two minutes
@@ -537,9 +539,10 @@ class Driver:
             import subprocess
             def head(repo: str) -> str:
                 git = archive.git or 'git'
-                return subprocess.run([git, '-C', repo, 'rev-parse', 'HEAD'], capture_output=True, text=True, check=False).stdout.strip()
+                # --git-dir: with safe.bareRepository=explicit, git -C refuses the bare remote
+                return subprocess.run([git, '--git-dir', repo, 'rev-parse', 'HEAD'], capture_output=True, text=True, check=False).stdout.strip()
             remote = str(Path(archive.repo).parent / 'archive-remote.git')
-            local = head(archive.repo)
+            local = head(str(Path(archive.repo) / '.git'))
             return bool(local) and local == head(remote)
 
         def check_window() -> None:

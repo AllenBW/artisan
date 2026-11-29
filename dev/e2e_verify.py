@@ -139,12 +139,11 @@ def main() -> None:
     # the custom buttons and the event buttons stay visible and on screen while the roaster is in use
     screens = next((r.get('screens') for r in inter if r['type'] == 'session_start'), None) or []
     screen_h = max((s['geometry'][1] + s['geometry'][3] for s in screens), default=None)
-    t_on = next((r['epoch'] for r in inter if r['type'] == 'state' and r['what'] == 'ON'), None)
-    t_off = next((r['epoch'] for r in inter if r['type'] == 'state' and r['what'] == 'OFF'), None)
     t_start = next((r['epoch'] for r in inter if r['type'] == 'state' and r['what'] == 'START'), None)
     t_stop = next((r['epoch'] for r in inter if r['type'] == 'state' and r['what'] == 'STOP'), None)
-    for panel, label, since, until in (('extrabuttondialogs', 'Fan/Drum buttons', t_on, t_off),
-            ('lowerbuttondialog', 'CHARGE..DROP buttons', t_start, t_stop)): # the event buttons are only shown while recording
+    # the event buttons are only shown while recording. The Fan/Drum On/Off buttons are hidden by default: the touch
+    # panel's Run/Stop click them (see touch_controls.apply_layout_defaults), and the panel is in the layout checks
+    for panel, label, since, until in (('lowerbuttondialog', 'CHARGE..DROP buttons', t_start, t_stop),):
         if since is None or until is None:
             continue
         state = None
@@ -392,7 +391,9 @@ def main() -> None:
         git = find_tool('git') or 'git'
         git_errors: list[str] = []
         def git_out(*args: str, repo: Path = archive) -> str:
-            r = subprocess.run([git, '-C', str(repo), *args], capture_output=True, text=True, check=False)
+            # the bare remote by --git-dir: with safe.bareRepository=explicit (a git setting this machine has), git -C refuses it
+            where = ['--git-dir', str(repo)] if repo == remote else ['-C', str(repo)]
+            r = subprocess.run([git, *where, *args], capture_output=True, text=True, check=False)
             if r.returncode != 0: # said in the report: an empty answer must not read as an empty archive
                 git_errors.append(f'git {" ".join(args[:2])} in {repo.name}: exit {r.returncode} {r.stderr.strip()[:160]}')
             return r.stdout
