@@ -157,13 +157,20 @@ class RoastHistory:
             out.append(r)
         return out
 
-    # the background to roast against: the newest roast of the same bean and batch size, else of the same bean
+    # the background to roast against: the newest roast of the same bean and batch size, else the one of the same bean
+    # closest in batch size (roast #161, 875 g, got the newest one, 1201 g, while 1196 g and smaller were there)
     def best_background(self, bean:str, weight_in_g:float|None, exclude:str|None = None) -> dict[str, Any]|None:
-        for candidates in (self.similar(bean, weight_in_g, exclude), self.similar(bean, None, exclude)):
-            usable = [r for r in candidates if r.get('drop_time')]
-            if usable:
-                return usable[0]
-        return None
+        usable = [r for r in self.similar(bean, weight_in_g, exclude) if r.get('drop_time')]
+        if usable:
+            return usable[0]
+        return next(iter(self.by_batch_size(bean, weight_in_g, exclude)), None)
+
+    # roasts of the same bean with a drop, closest in batch size first (newest first among equals)
+    def by_batch_size(self, bean:str, weight_in_g:float|None, exclude:str|None = None) -> list[dict[str, Any]]:
+        usable = [r for r in self.similar(bean, None, exclude) if r.get('drop_time')]
+        if weight_in_g and weight_in_g > 0:
+            usable.sort(key=lambda r: abs((r['weight_in_g'] or 1e9) - weight_in_g)) # stable: newest first among equals
+        return usable
 
     # medians of the phase marks over roasts of a similar batch size (any bean), for targets and coaching
     def batch_size_medians(self, weight_in_g:float) -> dict[str, Any]:

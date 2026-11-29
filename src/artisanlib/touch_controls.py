@@ -8,7 +8,8 @@
 #
 # Also keeps the bottom of the window clear of an auto-hidden taskbar and offers a roast screen display preset.
 #
-# Also places the heating element buttons and the readings (Artisan's LCD column) in a row under the top row.
+# Also places the heating element buttons, the next roast mark (one large button instead of Artisan's row of mark
+# buttons under the graph) and the readings (Artisan's LCD column) in a row under the top row.
 #
 # Configuration (QSettings group 'TouchControls'): enabled, step, bottomSafeMargin, presetVersion, layoutVersion
 
@@ -56,9 +57,10 @@ COMMIT_DELAY_MS: Final[int] = 700 # -/+ taps within this time are combined into 
 CONFIRM_TIMEOUT_MS: Final[int] = 3000 # a write not confirmed within this time is shown as not confirmed
 TASKBAR_PX: Final[int] = 48 # height of the Windows 11 taskbar that an auto-hidden taskbar shows over the window
 PRESET_VERSION: Final[int] = 1 # bump to offer the display preset again on existing profiles
-# bump to apply the layout defaults (apply_layout_defaults) once more on existing profiles. 1: sliders hidden, as the
-# panel's presets and -/+ set fan and drum, and the readings in the row under the top row
-LAYOUT_VERSION: Final[int] = 1
+# bump to apply new layout defaults (apply_layout_defaults) on existing profiles, each once. 1: sliders hidden, as the
+# panel's presets and -/+ set fan and drum, and the readings in the row under the top row. 2: the background roast's
+# fan/drum event lines off (its curves and marks stay)
+LAYOUT_VERSION: Final[int] = 2
 MODBUS_WRITE: Final = re.compile(r'write\w*\(\s*\[\s*(\d+)\s*,\s*(\d+)') # slave and register of a MODBUS write command
 
 _instance: 'TouchControls|None' = None
@@ -145,7 +147,9 @@ class SliderSection(QFrame):
         self.actual = QLabel('')
         self.actual.setObjectName(f'touch_{key}_actual')
         self.actual.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.actual.setWordWrap(True)
+        # always one line high, also while empty: a line appearing or going would move the presets under it
+        self.actual.setFixedHeight(int(round(button_h * 0.32 * 1.3)))
+        self.actual.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
 
         minus = QPushButton(f'−{step}')
         minus.setObjectName(f'touch_{key}_minus')
@@ -186,8 +190,8 @@ class SliderSection(QFrame):
             self.run_buttons[state] = b
 
         layout = QVBoxLayout(self)
-        layout.setSpacing(int(round(1.5 * mm)))
-        layout.setContentsMargins(*([int(round(2 * mm))] * 4))
+        layout.setSpacing(int(round(1.0 * mm)))
+        layout.setContentsMargins(*([int(round(1.5 * mm))] * 4))
         layout.addLayout(title_row)
         layout.addLayout(value_row)
         layout.addWidget(self.actual)
@@ -256,9 +260,9 @@ class SliderSection(QFrame):
         if target is None or slave != target[0]:
             return
         if register == target[1]: # the speed (also when set with the slider)
-            self.confirmed(confirmed_ok, 'not confirmed by the drive')
+            self.confirmed(confirmed_ok, 'not confirmed')
         else: # run/stop or another command to the same drive
-            run_problem = f'{self.name} run/stop not confirmed by the drive'
+            run_problem = f'{self.name} run/stop not confirmed'
             if not confirmed_ok:
                 self.problem = run_problem
             elif self.problem == run_problem:
@@ -384,13 +388,13 @@ class TouchControls(QObject): # pyright: ignore[reportGeneralTypeIssues]
             main_layout.insertWidget(main_layout.indexOf(aw.level1frame) + 1, self.strip)
         self.readings_always_on()
         if layout_version < LAYOUT_VERSION:
-            self.apply_layout_defaults()
+            self.apply_layout_defaults(layout_version)
             settings.setValue('TouchControls/layoutVersion', LAYOUT_VERSION)
 
         # part of the main layout, right of the graph (a dock widget would be placed by the window state restored before)
         aw.midlayout.addWidget(self.panel)
         self.panel.setVisible(self.enabled and bool(self.sections))
-        self.assist.elements_bar.setVisible(not self.panel.isHidden())
+        self.show_panel_parts()
 
         # write outcomes from the MODBUS thread
         self.relay = WriteRelay()
@@ -408,6 +412,7 @@ class TouchControls(QObject): # pyright: ignore[reportGeneralTypeIssues]
         # keep the bottom rows out of the taskbar strip, also after the window was moved, resized or maximized
         self.taskbar = taskbar_edge()
         self.margin:int|None = None
+        self.was_roasting = False
         aw.installEventFilter(self)
         self.update_bottom_margin()
 
@@ -429,6 +434,8 @@ class TouchControls(QObject): # pyright: ignore[reportGeneralTypeIssues]
         row.setContentsMargins(margins.left(), 0, margins.right() + int(round(2 * mm)), 0)
         row.setSpacing(0)
         row.addWidget(self.assist.elements_bar, 0, Qt.AlignmentFlag.AlignVCenter)
+        row.addSpacing(int(round(6 * mm)))
+        row.addWidget(self.assist.step_button, 0, Qt.AlignmentFlag.AlignVCenter) # fixed width: the readings never move
         row.addStretch(1)
         # Artisan's LCD column turned on its side: the same LCDs, updated and clickable (curve on/off, tare) as before
         lcds = aw.lcdFrame.layout()
@@ -466,17 +473,22 @@ class TouchControls(QObject): # pyright: ignore[reportGeneralTypeIssues]
 
     # layout defaults of this build, applied once per LAYOUT_VERSION (they stay changeable): the sliders hidden, as
     # the panel sets fan and drum; View > Sliders still shows them, and that choice is then kept
-    def apply_layout_defaults(self) -> None:
+    def apply_layout_defaults(self, applied:int = 0) -> None:
         aw = self.aw
-        aw.eventslidersflags = [0, 0, 0] # hidden off, while ON and while recording
-        aw.hideSliders(changeDefault=False)
-        # the custom buttons row too, when all it holds are the panel's Run/Stop (Fan On, Fan Off, ...): the panel clicks
-        # those buttons itself, which works as well while they are hidden. View > Buttons shows them again
-        panel_labels = {label for s in self.sections for label in s.labels.values()}
-        labels = {b.text().replace('\n', ' ').strip() for b in aw.buttonlist}
-        if self.sections and labels and labels <= panel_labels:
-            aw.extraeventsbuttonsflags = [0, 0, 0]
-            aw.hideExtraButtons(changeDefault=False)
+        if applied < 1:
+            aw.eventslidersflags = [0, 0, 0] # hidden off, while ON and while recording
+            aw.hideSliders(changeDefault=False)
+            # the custom buttons row too, when all it holds are the panel's Run/Stop (Fan On, Fan Off, ...): the panel
+            # clicks those buttons itself, which works as well while they are hidden. View > Buttons shows them again
+            panel_labels = {label for s in self.sections for label in s.labels.values()}
+            labels = {b.text().replace('\n', ' ').strip() for b in aw.buttonlist}
+            if self.sections and labels and labels <= panel_labels:
+                aw.extraeventsbuttonsflags = [0, 0, 0]
+                aw.hideExtraButtons(changeDefault=False)
+        if applied < 2:
+            # the background roast's fan and drum steps drew a second set of step lines over the bottom of the graph,
+            # under the live ones and the RoR curve (roast #161); its temperature curves and marks are kept
+            aw.qmc.backgroundeventsflag = False
 
     # the readings of the channels the panel shows itself (the fan and drum drives' actual speed) are left out of the
     # readings row while the panel is shown: the same number three times over is noise while roasting
@@ -494,6 +506,7 @@ class TouchControls(QObject): # pyright: ignore[reportGeneralTypeIssues]
     def refresh(self) -> None:
         self.ensure_menu()
         self.keep_toolbar_compact()
+        self.roast_toolbar()
         self.hide_duplicate_readings()
         self.fit_strip()
         self.assist.refresh() # also records the element state at CHARGE when the panel is hidden
@@ -510,6 +523,31 @@ class TouchControls(QObject): # pyright: ignore[reportGeneralTypeIssues]
             policy = ntb.sizePolicy()
             policy.setHorizontalPolicy(QSizePolicy.Policy.Maximum)
             ntb.setSizePolicy(policy)
+
+    # while the roaster is on, Back, Forward, Pan and Zoom in the plot toolbar take no taps: in roast #161 a tap on Pan
+    # before the roast left the graph in pan mode for the whole roast (a touch on the graph then moved it). They are
+    # greyed, not hidden, so the toolbar keeps its width; they work again once the roaster is off, to look at the roast.
+    # A pan or zoom mode still on is ended at ON
+    def roast_toolbar(self) -> None:
+        ntb = getattr(self.aw, 'ntb', None)
+        actions = getattr(ntb, '_actions', None)
+        if ntb is None or not isinstance(actions, dict):
+            return
+        roasting = bool(self.aw.qmc.flagon) and not self.panel.isHidden()
+        if roasting and not self.was_roasting:
+            mode = str(getattr(ntb, 'mode', ''))
+            try:
+                if mode == 'pan/zoom':
+                    ntb.pan()
+                elif mode == 'zoom rect':
+                    ntb.zoom()
+            except Exception as e: # pylint: disable=broad-except
+                _log.exception(e)
+        self.was_roasting = roasting
+        for name in ('back', 'forward', 'pan', 'zoom'):
+            action = actions.get(name)
+            if isinstance(action, QAction) and action.isEnabled() == roasting:
+                action.setEnabled(not roasting)
 
     # wide enough for the content plus a scrollbar, so the content is never cut off on the right should it scroll
     def fit_width(self) -> None:
@@ -536,8 +574,18 @@ class TouchControls(QObject): # pyright: ignore[reportGeneralTypeIssues]
 
     def toggle(self, checked:bool = False) -> None:
         self.panel.setVisible(checked and bool(self.sections))
-        self.assist.elements_bar.setVisible(not self.panel.isHidden())
+        self.show_panel_parts()
         QSettings().setValue('TouchControls/enabled', checked)
+
+    # the element buttons and the mark button come and go with the panel; Artisan's row of mark buttons under the graph
+    # is shown instead while recording without the panel
+    def show_panel_parts(self) -> None:
+        aw = self.aw
+        on = not self.panel.isHidden()
+        self.assist.elements_bar.setVisible(on)
+        self.assist.step_button.setVisible(on)
+        aw.markButtonsOnPanel = on
+        aw.lowerbuttondialog.setVisible(bool(aw.qmc.flagstart) and not on)
 
     @override
     def eventFilter(self, obj:QObject|None, event:QEvent|None) -> bool: # pylint: disable=invalid-name

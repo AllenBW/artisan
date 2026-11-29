@@ -39,7 +39,7 @@ from typing import Final, Any, TYPE_CHECKING, override
 from collections.abc import Callable
 
 from PyQt6.QtCore import Qt, QObject, QSettings, pyqtSignal
-from PyQt6.QtGui import QResizeEvent
+from PyQt6.QtGui import QResizeEvent, QFont, QFontMetrics
 from PyQt6.QtWidgets import (QApplication, QFrame, QLabel, QPushButton, QVBoxLayout, QHBoxLayout, QGridLayout,
     QDialog, QComboBox, QLineEdit, QListWidget, QListWidgetItem, QSizePolicy, QButtonGroup)
 
@@ -55,7 +55,20 @@ if TYPE_CHECKING:
 _log: Final[logging.Logger] = logging.getLogger(__name__)
 
 FC_BT_DEFAULT: Final[float] = 188.0 # BT at first crack when no history is available
-WEIGHT_PRESETS: Final[list[int]] = [1200, 1400, 1800, 2000]
+WEIGHT_PRESETS: Final[list[int]] = [1200, 1400, 1800, 2000] # until the roast history has batch sizes of its own
+GUIDE_LINES: Final[int] = 5 # the guide's fixed height in lines: it never pushes the panel's buttons up or down
+# the roast marks in the order they are made, as one large button that always shows the next one:
+# (timeindex slot, label, what it starts, Artisan's own mark function, color)
+MARK_STEPS: Final[list[tuple[int, str, str, str, str]]] = [
+    (0, 'CHARGE', 'auto when the beans go in', 'markCharge', '#55697f'),
+    (1, 'DRY END', 'starts Maillard', 'markDryEnd', '#a8831f'),
+    (2, 'FIRST CRACK', 'starts development', 'mark1Cstart', '#b0562a'),
+    (6, 'DROP', 'starts cooling', 'markDrop', '#3b8a4b'),
+    (7, 'COOL END', 'ends the roast', 'markCoolEnd', '#2f6fb0'),
+]
+# after a mark the button shows it done, and takes no tap, for this long: a double tap (or a tap just as CHARGE or
+# DROP is detected automatically) never marks the next event as well
+MARK_LOCK_S: Final[float] = 6.0
 TARE_DEFAULT: Final[float] = 1246.0 # the FZ94 cooling container, until a weigh-out stores another weight
 ATTENTION: Final[str] = '#d9822b'
 UNIT_GRAMS: Final[dict[str, float]] = {'g': 1.0, 'kg': 1000.0, 'lb': 453.592, 'oz': 28.3495}
@@ -181,12 +194,37 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
         self.guide.setWordWrap(True)
         # wraps within the width the panel's controls give it, never widening the panel: a wider panel narrows the graph,
         # which Artisan then redraws in full, and the guide's lines change length with every reading
-        self.guide.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.guide.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.guide.setTextFormat(Qt.TextFormat.RichText)
-        self.guide.setMinimumHeight(int(round(16 * mm)))
-        self.guide.setStyleSheet(f'QLabel#assist_guide {{ font-size: {int(h * 0.36)}px; padding: {int(mm)}px; border-radius: 8px;'
+        self.guide.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        guide_px = int(h * 0.36)
+        self.guide.setStyleSheet(f'QLabel#assist_guide {{ font-size: {guide_px}px; padding: {int(mm)}px; border-radius: 8px;'
             ' border: 1px solid rgba(128,128,128,0.35); background: rgba(128,128,128,0.10); }'
             f' QLabel#assist_guide[flash="true"] {{ border: 1px solid {ATTENTION}; background: {ATTENTION}; color: white; }}')
+        # a fixed height: in roast #161 the guide grew from two lines to five and back, and the Run and preset buttons
+        # under it moved by up to 4 cm between two taps (taps then landed on the wrong button or on nothing)
+        font = QFont(self.guide.font())
+        font.setPixelSize(guide_px)
+        self.guide.setFixedHeight(GUIDE_LINES * QFontMetrics(font).lineSpacing() + 2 * int(mm) + 4)
+
+        # the next roast mark as one large button (CHARGE, DRY END, FIRST CRACK, DROP, COOL END), placed by the touch
+        # panel in the row under the top row; it replaces Artisan's row of small mark buttons under the graph
+        self.mark_lock_until = 0.0
+        self.mark_done = ''
+        self.mark_state:tuple[bool, ...] = ()
+        self.step_button = QPushButton()
+        self.step_button.setObjectName('assist_step')
+        self.step_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.step_button.setFixedWidth(int(round(46 * mm)))
+        self.step_button.clicked.connect(self.mark_next)
+        self.step_button.setStyleSheet(f"""
+            QPushButton#assist_step {{ min-height: {h}px; max-height: {h}px; font-size: {int(h * 0.3)}px; font-weight: bold;
+                border-radius: 6px; border: 1px solid rgba(128,128,128,0.5); color: white; background: rgba(128,128,128,0.35); }}
+            QPushButton#assist_step:disabled {{ color: rgba(220,220,220,0.85); background: rgba(128,128,128,0.25); }}
+            """ + ''.join(f' QPushButton#assist_step[mark="{label}"] {{ background: {color}; border-color: {color}; }}'
+                f' QPushButton#assist_step[mark="{label}"]:pressed {{ background: rgba(255,255,255,0.35); }}'
+                for _, label, _, _, color in MARK_STEPS))
+        self.update_step_button()
 
         # heating elements: a bar for the window's top row (placed by the touch panel), each button shows how long
         # its element has been on or off
@@ -252,6 +290,7 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
                 font-size: {int(h * 0.27)}px; padding: 0px; }}
             QLabel[objectName$="_caption"] {{ font-size: {int(h * 0.22)}px; color: rgba(160,160,160,1); }}
             QLabel[objectName$="_value"] {{ font-size: {int(h * 0.36)}px; font-weight: bold; }}
+            QPushButton#assist_setup, QPushButton#assist_weight_in, QPushButton#assist_weigh {{ border-width: 2px; }}
             QPushButton[attention="true"] {{ border: 2px solid {ATTENTION}; }}
             QPushButton[attention="true"] QLabel[objectName$="_value"] {{ color: {ATTENTION}; }}
             """)
@@ -315,6 +354,65 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
             self.set_fan(self.charge_fan)
         if self.set_drum is not None:
             self.set_drum(self.charge_drum)
+
+    # ---- the next roast mark
+
+    def marked(self, slot:int) -> bool:
+        ti = self.aw.qmc.timeindex
+        return ti[0] > -1 if slot == 0 else ti[slot] > 0
+
+    # the step after the last one made: a skipped mark (no DRY END before FIRST CRACK) is not offered afterwards
+    def next_step(self) -> tuple[int, str, str, str, str]|None:
+        last = -1
+        for i, step in enumerate(MARK_STEPS):
+            if self.marked(step[0]):
+                last = i
+        return MARK_STEPS[last + 1] if last + 1 < len(MARK_STEPS) else None
+
+    def mark_next(self) -> None:
+        qmc = self.aw.qmc
+        step = self.next_step()
+        if step is None or not qmc.flagstart or time.monotonic() < self.mark_lock_until:
+            return
+        try:
+            getattr(qmc, step[3])() # Artisan's own mark function, as its mark button calls it
+        except Exception as e: # pylint: disable=broad-except
+            _log.exception(e)
+        self.update_step_button()
+
+    def update_step_button(self) -> None:
+        qmc = self.aw.qmc
+        state = tuple(self.marked(s[0]) for s in MARK_STEPS) if qmc.flagstart else ()
+        if state != self.mark_state:
+            # a new mark, by a tap or detected automatically: shown as done for a moment, without taking a tap
+            new = [s for s, was, now in zip(MARK_STEPS, self.mark_state or (False,) * len(MARK_STEPS), state, strict=False) if now and not was]
+            if new and self.mark_state:
+                slot, label = new[-1][0], new[-1][1]
+                at = self.mark_time(slot) if slot else 0.0
+                self.mark_done = f'✓ {label}' + (f' {mmss(at)}' if slot else '')
+                self.mark_lock_until = time.monotonic() + MARK_LOCK_S
+            self.mark_state = state
+        step = self.next_step()
+        locked = time.monotonic() < self.mark_lock_until
+        if not qmc.flagstart:
+            text, mark, enabled = 'CHARGE\nafter START', '', False
+        elif step is None:
+            text, mark, enabled = f'{self.mark_done or "✓ COOL END"}\nall marks made', '', False
+        elif locked:
+            text, mark, enabled = f'{self.mark_done}\nnext: {step[1]}', '', False
+        else:
+            text, mark, enabled = f'{step[1]}\n{step[2]}', step[1], True
+        if self.step_button.text() != text:
+            self.step_button.setText(text)
+        self.step_button.setToolTip(f'Mark {step[1]}' if step is not None else 'All roast marks made') # names the tap in the interaction log
+        if self.step_button.isEnabled() != enabled:
+            self.step_button.setEnabled(enabled)
+        if self.step_button.property('mark') != mark:
+            self.step_button.setProperty('mark', mark)
+            style = self.step_button.style()
+            if style is not None:
+                style.unpolish(self.step_button)
+                style.polish(self.step_button)
 
     # ---- readings
 
@@ -384,6 +482,29 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
 
     # ---- guide
 
+    # whether the roast just made is saved (and in the roast archive): after roast #161 the File menu was opened to
+    # Save As just to be sure, though it had been saved automatically
+    def saved_text(self) -> str:
+        aw = self.aw
+        path = str(getattr(aw, 'curFile', '') or '')
+        if not path or aw.qmc.safesaveflag:
+            return f'<span style="color:{ATTENTION}"><b>Not saved yet</b>: File › Save</span>'
+        text = f'<span style="color:#3fb950"><b>✓ Saved</b></span> {os.path.splitext(os.path.basename(path))[0]}'
+        try:
+            from artisanlib import roast_archive # pylint: disable=import-outside-toplevel
+            archive = roast_archive._instance # pylint: disable=protected-access
+            if archive is not None:
+                result = archive.last_result
+                if archive.pending or archive.lock.locked() or archive.timer.isActive():
+                    text += ' · archiving…'
+                elif result.endswith('pushed') and 'not pushed' not in result:
+                    text += ' · <span style="color:#3fb950"><b>✓ archived</b></span>'
+                elif result:
+                    text += f' · <span style="color:{ATTENTION}">archive: {result[:60]}</span>'
+        except Exception as e: # pylint: disable=broad-except
+            _log.debug(e)
+        return text
+
     # The roast level reached and the countdown to the next one, once it is less than five minutes away
     # (Config > Phases > Roast Level): 'City · City+ at 204 °C in ~0:40'.
     # With a target level (roast setup): 'City → City+ at 204 °C in ~0:40' up to it, 'City+: DROP · Full City in ~0:25'
@@ -439,6 +560,7 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
             self.start_recorded = True
             self.record_elements(f'at start: {self.element_state_text()}')
         self.update_element_buttons()
+        self.update_step_button()
         self.refresh_tiles()
         self.guide.setText(self.guide_text())
         # the guide blinks for some seconds after a roast level alert, like the badge in the top row
@@ -480,8 +602,8 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
         if bg is None:
             bg_note = f'<br><span style="color:{ATTENTION}">No matching background: tap BEAN.</span>'
         elif normalize_bean(bg['bean']) != normalize_bean(bean) or (w > 0 and bg['weight_in_g'] and abs(bg['weight_in_g'] - w) > 0.1 * w):
-            bg_note = (f'<br><span style="color:{ATTENTION}">Background {ref_name} is {bg["bean"]}, {int(bg["weight_in_g"] or 0)} g: '
-                'not like this roast. Tap BEAN.</span>')
+            other = bg['bean'] if normalize_bean(bg['bean']) != normalize_bean(bean) else f'{int(bg["weight_in_g"] or 0)} g'
+            bg_note = f'<br><span style="color:{ATTENTION}">Background {ref_name} is {other}: tap BEAN.</span>'
 
         if not qmc.flagon:
             if qmc.timeindex[6] > 0 and qmc.timex:
@@ -492,7 +614,7 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
                     parts.append(f'development {mmss(dev - fc)} ({100 * (dev - fc) / dev:.0f} %)')
                 if qmc.weight[1]:
                     parts.append(f'loss {100 * (qmc.weight[0] - qmc.weight[1]) / qmc.weight[0]:.1f} %' if qmc.weight[0] else '')
-                return ' · '.join(p for p in parts if p)
+                return ' · '.join(p for p in parts if p) + f'<br>{self.saved_text()}'
             return f'<b>Off</b>{setup}{bg_note}'
 
         t = self.roast_time()
@@ -508,24 +630,24 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
             status = (f'<span style="color:#3fb950"><b>Ready to charge</b></span> (ET {et:.0f} ≥ {self.charge_et:.0f})' if ready
                 else f'Charge at ET {self.charge_et:.0f} · now <b>{et:.0f}</b> ({self.charge_et - et:.0f} to go)')
             ce = med.get('charge_et')
-            hint = f'<br>Your {int(w)} g roasts charged at ET {ce:.0f} (median).' if ce and w > 0 else ''
+            hint = f'<br>{int(w)} g roasts charged at ET {ce:.0f} (median)' if ce and w > 0 else ''
             return f'<b>Preheat</b>{setup}<br>{status}{hint}{bg_note}'
 
         dry, fcs, drop = self.mark_time(1), self.mark_time(2), self.mark_time(6)
         ror_txt = f' · RoR {ror:.1f}' if ror is not None else ''
         if drop is not None:
             dev = drop - fcs if fcs is not None else None
-            done = f'<b>Dropped</b> at {mmss(drop)}' + (f' · development {mmss(dev)} ({100 * dev / drop:.0f} %)' if dev is not None else ' · first crack not marked')
+            done = f'<b>Dropped</b> {mmss(drop)}' + (f' · development {mmss(dev)} ({100 * dev / drop:.0f} %)' if dev is not None else ' · first crack not marked')
             if et is not None and et >= self.safe_et:
-                cool = f'<br>Cool-down: ET <b>{et:.0f}</b> → {self.safe_et:.0f} before switching the roaster off'
+                cool = f'<br>Cool-down: ET <b>{et:.0f}</b> → {self.safe_et:.0f}, then OFF'
             elif et is not None:
-                cool = f'<br><span style="color:#3fb950"><b>ET {et:.0f} is below {self.safe_et:.0f}: the roaster can be switched off.</b></span>'
+                cool = f'<br><span style="color:#3fb950"><b>ET {et:.0f}: the roaster can go OFF</b></span>'
                 if not self.cooldown_announced:
                     self.cooldown_announced = True
                     self.aw.sendmessage(f'ET below {self.safe_et:.0f} °C: the roaster can be switched off')
             else:
                 cool = ''
-            weigh = '' if qmc.weight[1] else '<br>Weigh out when cool: tap <b>OUT</b>.'
+            weigh = '' if qmc.weight[1] else '<br>Weigh out when cool: <b>OUT</b>'
             return f'{done}{cool}{weigh}'
         if fcs is not None and t is not None:
             dev = t - fcs
@@ -536,8 +658,8 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
             refdev = target('dev_time')
             level = self.roast_level_text()
             return (f'<b>Development</b> {mmss(dev)} · {dtr_txt}{ror_txt}<br>'
-                f'Drop window ({self.dtr_min:.0f}–{self.dtr_max:.0f} %): <b>{mmss(lo)}–{mmss(hi)}</b>'
-                + (f' · {ref_name}: {mmss(refdev)}' if refdev else '') + (f'<br>{level}' if level else '') + bg_note)
+                f'Drop window <b>{mmss(lo)}–{mmss(hi)}</b> ({self.dtr_min:.0f}–{self.dtr_max:.0f} %)'
+                + (f' · {ref_name}: {mmss(refdev)}' if refdev else '') + (f'<br>{level}' if level else ''))
         if dry is not None and t is not None:
             fc_bt = target('fcs_bt') or FC_BT_DEFAULT
             eta = ''
@@ -550,7 +672,7 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
                 eta = f'<br>{level}' if level else ''
             ref_fc = target('fcs_time')
             return (f'<b>Maillard</b> {mmss(t - dry)} · roast {mmss(t)}{ror_txt}{eta}'
-                + (f'<br>{ref_name}: first crack at {mmss(ref_fc)}' if ref_fc else '') + bg_note)
+                + (f'<br>{ref_name}: first crack at {mmss(ref_fc)}' if ref_fc else ''))
         if t is not None:
             ref_dry = target('dry_time')
             delta = ''
@@ -558,7 +680,7 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
             if bt is not None and bt_bg is not None:
                 delta = f' · BT {bt - bt_bg:+.0f} vs {ref_name}'
             return (f'<b>Drying</b> {mmss(t)}{ror_txt}{delta}'
-                + (f'<br>{ref_name}: DRY END at {mmss(ref_dry)}' if ref_dry else '') + '<br>Tap DRY END when the beans turn yellow and smell sweet.' + bg_note)
+                + (f'<br>{ref_name}: DRY END at {mmss(ref_dry)}' if ref_dry else '') + '<br>Tap DRY END when the beans turn yellow and smell sweet.')
         return f'<b>Recording</b>{setup}{bg_note}'
 
     # ---- roast setup
@@ -594,6 +716,28 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
                 _log.exception(e)
 
 
+def default_titles() -> set[str]:
+    return {'', 'Roaster Scope', QApplication.translate('Scope Title', 'Roaster Scope')}
+
+
+# the green weight presets: the batch sizes roasted most among the last 20 roasts (to 25 g), smallest first; roast #161
+# was 875 g, which none of the fixed presets (1200-2000 g) came near
+def weight_presets(roasts:list[dict[str, Any]], count:int = 4) -> list[int]:
+    sizes:dict[int, int] = {}
+    for r in roasts[:20]: # newest first
+        w = r.get('weight_in_g')
+        if isinstance(w, (int, float)) and w > 0:
+            size = int(round(w / 25) * 25)
+            sizes[size] = sizes.get(size, 0) + 1
+    common = sorted(sizes, key=lambda s: -sizes[s])[:count]
+    for w in WEIGHT_PRESETS: # filled up with the fixed presets while there are fewer sizes
+        if len(common) >= count:
+            break
+        if all(abs(w - c) > 0.1 * w for c in common):
+            common.append(w)
+    return sorted(common)
+
+
 def touch_style(mm:float) -> str:
     h = int(round(9 * mm))
     return (f'QPushButton {{ min-height: {h}px; min-width: {int(h * 1.2)}px; font-size: {int(h * 0.36)}px; border-radius: 6px; }}'
@@ -612,7 +756,11 @@ class RoastSetupDialog(QDialog):
         self.setWindowTitle(QApplication.translate('Form Caption', 'Roast setup'))
         self.setStyleSheet(touch_style(mm) + ' QPushButton:checked { background: #2f6fb0; color: white; border: 1px solid #2f6fb0; }')
         qmc = aw.qmc
-        self.name = QLineEdit(str(qmc.title or ''))
+        # Artisan's placeholder title ('Roaster Scope') is not a name: roast #161 was saved under it. Left empty, the
+        # roast is named after the bean
+        title = str(qmc.title or '').strip()
+        self.name = QLineEdit('' if title in default_titles() else title)
+        self.name.setPlaceholderText('the bean name')
         self.name.setObjectName('setup_name')
         self.bean = QComboBox()
         self.bean.setObjectName('setup_bean')
@@ -631,7 +779,7 @@ class RoastSetupDialog(QDialog):
         wrow.addWidget(self.weight, 1)
         wrow.addWidget(plus)
         prow = QHBoxLayout()
-        for w in WEIGHT_PRESETS:
+        for w in weight_presets(assist.history.roasts()):
             b = QPushButton(f'{w} g')
             b.setObjectName(f'setup_weight_{w}')
             b.clicked.connect(lambda _=False, v=w: self.set_weight(v))
@@ -669,7 +817,7 @@ class RoastSetupDialog(QDialog):
         layout.addLayout(prow)
         layout.addWidget(QLabel('Drop at (target roast level)'))
         layout.addLayout(trow)
-        layout.addWidget(QLabel('Background roast (best match first: same bean and batch size)'))
+        layout.addWidget(QLabel('Background roast (same bean, closest batch size first)'))
         layout.addWidget(self.backgrounds, 1)
         layout.addLayout(buttons)
         self.resize(int(160 * mm), int(150 * mm))
@@ -696,7 +844,7 @@ class RoastSetupDialog(QDialog):
         bean, w = self.bean.currentText(), self.weight_value()
         history = self.assist.history
         best = history.best_background(bean, w or None)
-        rows = ([best] if best else []) + [r for r in history.similar(bean) if r is not best][:8]
+        rows = ([best] if best else []) + [r for r in history.by_batch_size(bean, w or None) if r is not best][:8]
         for r in rows:
             fc = f"FC {mmss(r['fcs_time'])}" if r.get('fcs_time') else 'FC not marked'
             text = f"#{r['name'].split(' ')[0]} {r['bean']} · {r['date']} · {int(r['weight_in_g'] or 0)} g · {fc} · drop {mmss(r.get('drop_time'))}"
@@ -714,6 +862,7 @@ class RoastSetupDialog(QDialog):
         qmc = self.aw.qmc
         try:
             qmc.title = self.name.text().strip() or self.bean.currentText().strip() or qmc.title
+            self.aw.setTitleSignal.emit(qmc.title, False) # the title over the graph
             qmc.beans = self.bean.currentText().strip()
             w = self.weight_value()
             if w > 0:

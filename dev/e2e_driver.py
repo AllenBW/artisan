@@ -163,7 +163,7 @@ class Driver:
                 return True
             if time.time() - self.step_started > 20:
                 self.record('mark_missing', mark='CHARGE', auto=True)
-                self.tap(aw.buttonCHARGE, 'CHARGE')
+                self.tap(self.panel('assist_step'), 'CHARGE')
                 return True
             return False
         def drop() -> None:
@@ -174,7 +174,7 @@ class Driver:
                 return True
             if time.time() - self.step_started > 20:
                 self.record('mark_missing', mark='DROP', auto=True)
-                self.tap(aw.buttonDROP, 'DROP')
+                self.tap(self.panel('assist_step'), 'DROP')
                 return True
             return False
         def dismiss_dialogs() -> None:
@@ -218,6 +218,50 @@ class Driver:
                 self.record('element_periods', phase=phase, periods=[[(round(a, 1), None if b is None else round(b, 1)) for a, b in p] for p in periods], bars=bars)
                 self.check(counts == periods_per_element and bars == sum(counts),
                     f'elements {phase}: on periods per element {counts} (expected {periods_per_element}), {bars} bars on the graph')
+
+        # the next roast mark: one large button in the row under the top row that names the mark it makes. A second tap
+        # right after (a double tap) makes no second mark; Artisan's row of small mark buttons stays hidden
+        def mark_tap(target: str, label: str, slot: int, double: bool = False) -> None:
+            b = self.panel('assist_step')
+            shown = b.text().replace('\n', ' ')
+            self.check(b.isVisible() and b.isEnabled() and shown.startswith(label), f'mark button shows {label} before its tap ({shown!r})')
+            self.check(not aw.lowerbuttondialog.isVisible(), "Artisan's row of mark buttons hidden while the panel shows the marks")
+            self.tap(b, target)
+            if double:
+                QApplication.processEvents()
+                time.sleep(0.25)
+                self.tap(b, f'{target} again')
+                QApplication.processEvents()
+                later = [i for i in (2, 6, 7) if i > slot and qmc.timeindex[i] > 0]
+                self.check(not later, f'a double tap on {label} made no second mark ({later})')
+            QApplication.processEvents()
+            done = b.text().replace('\n', ' ')
+            self.check(not b.isEnabled() and done.startswith(f'✓ {label}'), f'mark button confirms {label} ({done!r})')
+
+        # every touch target of the panel and the row under the top row stays where it is, whatever the guide says and
+        # whether a write is pending (roast #161: the Run buttons moved by up to 4 cm between two taps)
+        def panel_places_check(phase: str) -> None:
+            from PyQt6.QtWidgets import QPushButton as _QPushButton
+            QApplication.processEvents()
+            places = {b.objectName(): (b.mapTo(aw, b.rect().topLeft()).x(), b.mapTo(aw, b.rect().topLeft()).y(), b.width(), b.height())
+                for b in aw.findChildren(_QPushButton) if b.isVisible() and b.objectName().startswith(('touch_', 'assist_'))}
+            first = getattr(self, 'panel_places', None)
+            if first is None:
+                self.panel_places = places
+                self.record('panel_places', phase=phase, places=places)
+                return
+            moved = {n: (first[n], p) for n, p in places.items() if n in first and first[n] != p}
+            self.record('panel_places', phase=phase, moved=moved)
+            self.check(not moved, f'panel buttons in place {phase} ({len(places)} buttons' + (f', moved: {dict(list(moved.items())[:3])}' if moved else '') + ')')
+            from PyQt6.QtWidgets import QScrollArea
+            area = aw.findChild(QScrollArea, 'touchPanel')
+            bar = area.verticalScrollBar() if area is not None else None
+            if bar is not None: # a panel that scrolls moves every button in it under a swiping finger
+                self.check(bar.maximum() == 0, f'panel fits the screen without scrolling {phase} ({bar.maximum()} px too tall)')
+            label = aw.findChild(QLabel, 'assist_guide')
+            if label is not None: # the guide's fixed height holds all it says
+                need = label.heightForWidth(label.width())
+                self.check(need <= label.height(), f'guide text fits its fixed height {phase} (needs {need} of {label.height()} px)')
 
         def finish() -> None:
             self.check(qmc.timeindex[0] > -1, 'CHARGE marked')
@@ -340,7 +384,14 @@ class Driver:
             if bean is not None:
                 bean.setCurrentText('India Natural')
                 self.record('set_bean', value='India Natural')
-            self.tap(dlg.findChild(QPushButton, 'setup_weight_1200'), 'setup 1200 g')
+            preset = dlg.findChild(QPushButton, 'setup_weight_1200') # presets: the most roasted batch sizes
+            if preset is not None:
+                self.tap(preset, 'setup 1200 g')
+            else:
+                weight = dlg.findChild(QLineEdit, 'setup_weight')
+                if weight is not None:
+                    weight.setText('1200')
+                    self.record('set_weight', value=1200)
             self.tap(dlg.findChild(QPushButton, f'setup_target_{TARGET_LEVEL}'), 'setup target City+')
             QApplication.processEvents()
             backgrounds = dlg.findChild(QListWidget, 'setup_backgrounds')
@@ -519,6 +570,13 @@ class Driver:
                 if aw.extraLCDframe2[i].isVisible()]
             self.check(not {'drum', 'air', 'fan'} & {s.strip().lower() for s in shown},
                 f'drive speeds not repeated in the readings row (shown: {shown})')
+            actions = getattr(aw.ntb, '_actions', {})
+            off = [n for n in ('back', 'forward', 'pan', 'zoom') if n in actions and actions[n].isVisible() and not actions[n].isEnabled()]
+            self.check(len(off) == 4, f'Pan/Zoom/Back/Forward take no taps while the roaster is on (greyed: {off})')
+            self.check(not aw.qmc.backgroundeventsflag, "background roast's fan/drum event lines off")
+            step = self.panel('assist_step')
+            self.check(step.isVisible() and step.parentWidget() is strip and not step.isEnabled(),
+                f"mark button in the row under the top row, waiting for START ({step.text()!r})")
         def show_sliders() -> None: # after START, which applies the sliders' visibility for recording
             self.check(not aw.sliderDock.isVisible(), 'sliders still hidden while recording')
             aw.showSliders(changeDefault=False)
@@ -526,6 +584,7 @@ class Driver:
             self.check(aw.sliderDock.isVisible(), 'View > Sliders shows them')
             # the slider column moves everything right of it, deliberately: the element buttons' places are taken anew
             self.element_places = None
+            self.panel_places = None
 
         # the roast archive commits and pushes in the background after saves and tastings (after a debounce): wait
         # until it is idle and the remote has what was committed, for up to two minutes
@@ -566,6 +625,7 @@ class Driver:
             ('elements at ON', once(lambda: elements_check('at ON (all on for a new roast)', [True, True, True]))),
             ('layout defaults', once(layout_defaults)),
             ('guide preheat', once(lambda: guide_check('preheat', 'Preheat', 'ET'))),
+            ('panel places preheat', once(lambda: panel_places_check('in preheat'))),
             ('START', once(lambda: self.tap(aw.buttonSTARTSTOP, 'START', touch=False))),
             ('recording', wait(6)),
             ('show sliders', once(show_sliders)),
@@ -580,6 +640,7 @@ class Driver:
             ('to TP+60', until_roast(130)),
             ('elements after charge', once(lambda: elements_check('after CHARGE', [True, True, True], [1, 1, 1]))),
             ('guide drying', once(lambda: guide_check('drying', 'Drying', 'DRY END at'))),
+            ('panel places drying', once(lambda: panel_places_check('while drying'))),
             ('fan 20', once(lambda: self.drag(aw.slider1, 'fan slider', 20))),
             ('claude open', once(claude_open)),
             ('claude ask 1', once(lambda: claude_ask(0))),
@@ -588,7 +649,7 @@ class Driver:
             ('claude reply 2', claude_reply),
             ('claude close', once(claude_close)),
             ('to DRY', until_roast(DRY_AT)),
-            ('DRY', once(lambda: self.tap(aw.buttonDRY, 'DRY'))),
+            ('DRY', once(lambda: mark_tap('DRY', 'DRY END', 1, double=True))),
             ('right element off', once(lambda: self.tap(self.panel('assist_element_R'), 'element R'))),
             ('after DRY', wait(1)), # a person looks at the screen before the next action
             ('panel fan 120', once(lambda: self.panel_taps(['touch_fan_preset_120'], 'fan slider', 120, [(23, 8193, 1200)]))),
@@ -598,6 +659,7 @@ class Driver:
             ('check drum 25', once(lambda: check_panel_confirmation('drum', 22, 8193, 250))),
             ('to mid', until_roast(450)),
             ('guide maillard', once(lambda: guide_check('Maillard', 'Maillard', 'First crack', 'expected in'))),
+            ('panel places maillard', once(lambda: panel_places_check('in Maillard'))),
             ('elements right off', once(lambda: elements_check('right off', [True, True, False], [1, 1, 1]))),
             ('right element on', once(lambda: self.tap(self.panel('assist_element_R'), 'element R'))),
             ('elements right on', once(lambda: elements_check('right on again', [True, True, True], [1, 1, 2]))),
@@ -606,10 +668,11 @@ class Driver:
             ('panel settle', wait(2)),
             ('panel drum +5', once(lambda: self.panel_taps(['touch_drum_plus'], 'drum slider', 30, [(22, 8193, 300)], exactly=1))),
             ('to FCs', until_roast(FCS_AT)),
-            ('FCs', once(lambda: self.tap(aw.buttonFCs, 'FCs'))),
+            ('FCs', once(lambda: mark_tap('FCs', 'FIRST CRACK', 2))),
             ('fan 120 again', once(lambda: self.drag(aw.slider1, 'fan slider', 120))),
             ('development', wait(4)),
             ('guide development', once(lambda: guide_check('development', 'Development', 'Drop window'))),
+            ('panel places development', once(lambda: panel_places_check('in development'))),
             ('to City', until_roast(650)), # BT 200 to 201: City begins at 200, Half City at 195
             ('roast level development', once(lambda: roast_level_check('in development', (0, 1)))),
             ('to DROP', until_roast(DROP_AT)),
@@ -619,6 +682,11 @@ class Driver:
             ('cooling', wait(6)),
             ('dialogs', once(dismiss_dialogs)),
             ('guide after drop', once(lambda: guide_check('cool-down', 'Dropped', 'development', 'Weigh out'))),
+            ('panel places cool-down', once(lambda: panel_places_check('in cool-down'))),
+            # after DROP the button shows it done for some seconds without taking a tap (double-tap guard); a person sees
+            # COOL END come up, so the test waits for it as well
+            ('mark button unlocked', lambda: self.panel('assist_step').isEnabled() or time.time() - self.step_started > 15),
+            ('mark button cool', once(lambda: mark_tap('COOL', 'COOL END', 7))),
             ('tiles after drop', once(lambda: tiles_check('after drop', 'OUT weigh', attention='assist_weigh'))),
             ('weigh out', once(weigh_out)),
             ('panel drum stop', once(lambda: self.panel_taps(['touch_drum_off'], 'drum slider', 30, [(22, 8192, 1)]))),
@@ -629,6 +697,7 @@ class Driver:
             ('autosave', wait(5)),
             ('dialogs again', once(dismiss_dialogs)),
             ('layout after OFF', once(lambda: layout_check('after OFF'))),
+            ('guide saved', once(lambda: guide_check('after OFF', 'Last roast', 'Saved'))),
             ('tasting', once(tasting_entry)),
             ('tasting recall', once(tasting_recall)),
             ('archive sync', archive_synced), # the roast archive commits and pushes after saves and tastings

@@ -137,29 +137,17 @@ def main() -> None:
             last_set[a['target']] = a['value']
 
     # the custom buttons and the event buttons stay visible and on screen while the roaster is in use
-    screens = next((r.get('screens') for r in inter if r['type'] == 'session_start'), None) or []
-    screen_h = max((s['geometry'][1] + s['geometry'][3] for s in screens), default=None)
     t_start = next((r['epoch'] for r in inter if r['type'] == 'state' and r['what'] == 'START'), None)
     t_stop = next((r['epoch'] for r in inter if r['type'] == 'state' and r['what'] == 'STOP'), None)
-    # the event buttons are only shown while recording. The Fan/Drum On/Off buttons are hidden by default: the touch
-    # panel's Run/Stop click them (see touch_controls.apply_layout_defaults), and the panel is in the layout checks
-    for panel, label, since, until in (('lowerbuttondialog', 'CHARGE..DROP buttons', t_start, t_stop),):
-        if since is None or until is None:
-            continue
-        state = None
-        problems = []
-        for r in (r for r in inter if r['type'] == 'panel' and r['what'] == panel):
-            state = r
-            if since <= r['epoch'] < until:
-                if not r['visible']:
-                    problems.append(f"hidden at +{r['epoch'] - t0:.0f} s")
-                elif screen_h is not None and r['rect'] and r['rect'][1] + r['rect'][3] > screen_h:
-                    problems.append(f"off screen at +{r['epoch'] - t0:.0f} s ({r['rect']})")
-                elif screen_h is not None and r['rect'] and r['rect'][1] + r['rect'][3] > screen_h - TASKBAR_PX:
-                    problems.append(f"in the taskbar zone (bottom {TASKBAR_PX} px) at +{r['epoch'] - t0:.0f} s ({r['rect']})")
-        if state is not None and state['epoch'] < since and not state['visible']:
-            problems.append('hidden when sampling started')
-        rep.check('layout', f'{label} visible and on screen while in use', not problems, '; '.join(problems) or f"last placement {state['rect'] if state else None}")
+    # Artisan's row of mark buttons (CHARGE..COOL END) stays hidden: the touch panel shows the next mark as one large
+    # button (checked in place by the driver). The Fan/Drum On/Off buttons are hidden by default too: the panel's
+    # Run/Stop click them (see touch_controls.apply_layout_defaults), and the panel is in the layout checks
+    if t_start is not None and t_stop is not None:
+        shown = [f"+{r['epoch'] - t0:.0f} s" for r in inter if r['type'] == 'panel' and r['what'] == 'lowerbuttondialog'
+            and r['visible'] and t_start <= r['epoch'] < t_stop]
+        rep.check('layout', "Artisan's row of mark buttons hidden while recording (marks on the panel)", not shown, ', '.join(shown) or 'never shown')
+    mark_taps = [r for r in inter if r['type'] in {'MouseButtonPress', 'TouchBegin'} and (r.get('widget') or {}).get('name') == 'assist_step']
+    rep.check('interaction log', 'marks tapped on the panel mark button', len(mark_taps) >= 3, f'{len(mark_taps)} taps')
 
     states = [r['what'] for r in inter if r['type'] == 'state']
     rep.check('interaction log', 'ON / START / OFF states', all(s in states for s in ('ON', 'START', 'OFF')), ', '.join(states))

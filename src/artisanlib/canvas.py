@@ -14020,7 +14020,7 @@ class tgraphcanvas(QObject):
             #disable RESET button:
             self.aw.buttonRESET.setEnabled(False)
             self.updateLCDtime()
-            self.aw.lowerbuttondialog.setVisible(True)
+            self.aw.lowerbuttondialog.setVisible(not self.aw.markButtonsOnPanel)
             self.aw.applyStandardButtonVisibility()
             if self.aw.keyboardmoveflag:
                 self.aw.keyboardmoveflag = 0

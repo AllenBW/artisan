@@ -3212,6 +3212,9 @@ class ApplicationWindow(QMainWindow):
         self.lowerbuttondialog: QFrame = QFrame()
         self.lowerbuttondialog.setLayout(self.lowerbuttondialogLayout)
         self.lowerbuttondialog.setVisible(False)
+        # set by the touch panel (artisanlib/touch_controls.py) while it shows the next roast mark as one large button:
+        # the row of mark buttons is then not shown at START
+        self.markButtonsOnPanel: bool = False
         # We set the styles of event buttons assigned to self.lowerbuttondialog here
         # All stylesheet of its children (the actual event buttons) needs to be non-conflicting.
         # Any conflict will turn off merging of parent styles and just rely on the child stylesheet.
