@@ -2,7 +2,7 @@
 
 On 2026-11-30 the history of this branch was rewritten to replace the author e-mail address with the GitHub
 noreply address. The code is unchanged (every commit has the same tree), but every commit ID changed. Notes,
-release folders (`%LOCALAPPDATA%rtisan-fork\<id>`) and posts written before then cite the old IDs.
+release folders (`%LOCALAPPDATA%\artisan-fork\r\<id>`) and posts written before then cite the old IDs.
 
 | Old | New | Commit |
 |-----|-----|--------|
