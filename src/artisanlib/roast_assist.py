@@ -566,9 +566,12 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
         self.update_element_buttons()
         self.update_step_button()
         self.refresh_tiles()
-        self.guide.setText(self.guide_text())
         # the guide blinks for some seconds after a roast level alert, like the badge in the top row
         flash = time.monotonic() < getattr(self.aw, 'roastLevelFlashUntil', 0.) and not bool(self.guide.property('flash'))
+        text = self.guide_text()
+        if flash: # on the orange of the blink, orange text (the countdown itself) would vanish: it goes white
+            text = text.replace(f'color:{ATTENTION}', 'color:#ffffff')
+        self.guide.setText(text)
         if bool(self.guide.property('flash')) != flash:
             self.guide.setProperty('flash', flash)
             style = self.guide.style()

@@ -46,6 +46,7 @@ class Driver:
         self.writes: list[tuple[int, int, int, bool]] = [] # outcome of every MODBUS write (device, register, value, confirmed)
         self.sim = ModbusTcpClient('127.0.0.1', port=port)
         self.out = out.open('a', encoding='utf-8', buffering=1)
+        self.out_dir = out.parent # full-resolution screenshots of Artisan's own window go next to the driver log
         self.aw: Any = None
         # parented to the application so it is destroyed with it and never outlives Qt on exit
         self.touch = QPointingDevice('e2e touchscreen', 4242, QInputDevice.DeviceType.TouchScreen,
@@ -137,6 +138,22 @@ class Driver:
 
     def roast_time(self) -> float:
         return 0 if self.charged_at is None else (time.time() - self.charged_at) * self.speed
+
+    # Artisan's main window as it is drawn, at full resolution: only Artisan's pixels, never the rest of the desktop
+    # (the screen recording has the whole screen at 5 fps)
+    # The layout is the default one: the slider column the test shows to drag the sliders is hidden for the grab
+    def shot(self, name: str) -> None:
+        aw = self.aw
+        sliders = aw.sliderDock.isVisible()
+        if sliders:
+            aw.hideSliders(changeDefault=False)
+        QApplication.processEvents()
+        path = self.out_dir / f'shot-{name}.png'
+        ok = aw.grab().save(str(path))
+        if sliders:
+            aw.showSliders(changeDefault=False)
+            QApplication.processEvents()
+        self.record('shot', name=name, path=str(path), ok=ok)
 
     def check(self, ok: bool, what: str) -> None:
         self.record('check', what=what, ok=ok)
@@ -666,6 +683,7 @@ class Driver:
             ('to mid', until_roast(450)),
             ('guide maillard', once(lambda: guide_check('Maillard', 'Maillard', 'First crack', 'expected in'))),
             ('panel places maillard', once(lambda: panel_places_check('in Maillard'))),
+            ('shot maillard', once(lambda: self.shot('maillard'))),
             ('elements right off', once(lambda: elements_check('right off', [True, True, False], [1, 1, 1]))),
             ('right element on', once(lambda: self.tap(self.panel('assist_element_R'), 'element R'))),
             ('elements right on', once(lambda: elements_check('right on again', [True, True, True], [1, 1, 2]))),
@@ -679,8 +697,10 @@ class Driver:
             ('development', wait(4)),
             ('guide development', once(lambda: guide_check('development', 'Development', 'Drop window'))),
             ('panel places development', once(lambda: panel_places_check('in development'))),
+            ('shot development', once(lambda: self.shot('development'))),
             ('to City', until_roast(650)), # BT 200 to 201: City begins at 200, Half City at 195
             ('roast level development', once(lambda: roast_level_check('in development', (0, 1)))),
+            ('shot late development', once(lambda: self.shot('late-development'))),
             ('to DROP', until_roast(DROP_AT)),
             ('drop', once(drop)),
             ('wait drop', ensure_drop),
