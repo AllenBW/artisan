@@ -1,6 +1,6 @@
 # FZ94 roast log analysis (154 roasts, 2021-08-14 to 2026-10-10)
 
-Source: every `.alog` in `G:\My Drive\Coffee (1)\FZ94\` (read-only). Per-roast and per-event CSVs were written to the session scratchpad during analysis.
+Source: every `.alog` in the roast folder (read-only). Per-roast and per-event CSVs were written to the session scratchpad during analysis.
 
 How the counts were made:
 - Control changes come from the drive readback curves: a change is a settled step of at least 30 Hz (readback ×10 = Hz). This agrees with slider-move counts (589 fan changes vs 597 fan slider bursts).
