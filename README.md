@@ -11,7 +11,7 @@ Artisan Touch adds:
 
 No change reaches the roaster until it has passed an end-to-end test against a simulated roaster, including a run where the simulator fails on purpose.
 
-It was built and is used daily on a Coffee-Tech FZ94 EVO, run from a Windows touch screen over Modbus. Most of it works with any roaster Artisan can talk to; [the parts that are specific to that machine](#using-it-with-another-roaster) are listed below.
+It was built for, and is used with, a Coffee-Tech FZ94 EVO, run from a Windows touch screen over Modbus. Most of it works with any roaster Artisan can talk to; [the parts that are specific to that machine](#using-it-with-another-roaster) are listed below.
 
 ![Artisan Touch during a simulated roast: element buttons and the large DROP button along the top, the roast level badge (City) with the countdown to City+, the guide with the drop window, and fan and drum controls on the right](doc/artisan-touch/roast-screen.png)
 
