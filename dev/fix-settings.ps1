@@ -9,6 +9,7 @@
     2. Sampling interval (dev profile only): 2 s, as the installed Artisan 3.1.0 samples by default
        (Artisan 4.2.1 defaults to 1 s).
     3. MODBUS serial read retries 1 (all given profiles), so one lost frame does not lose a reading.
+    4. Sliders visible in every state (dev profile only). The touch panel hides them again on its first start.
     The script is idempotent: running it again changes nothing that is already set.
 
     Artisan must be closed (it saves its settings on exit). The registry is exported to ~/artisan-backups first.

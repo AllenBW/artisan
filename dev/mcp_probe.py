@@ -1,4 +1,4 @@
-"""Connects to Artisan's MCP server like Claude does, calls every tool and writes the results as JSON.
+"""Connects to Artisan's MCP server like Claude does, calls the read tools (and, with --note / --tasting, the write tools) and writes the results as JSON.
 
 Used by e2e-test.ps1 during a test roast, and handy by hand to check that the server is up:
     python dev/mcp_probe.py [--url http://127.0.0.1:8765/mcp] [--note "text"] [--tasting "notes"] [--out probe.json]

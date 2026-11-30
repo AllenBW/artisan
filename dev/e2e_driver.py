@@ -38,7 +38,7 @@ class Driver:
     def __init__(self, speed: float, port: int, out: Path, maximize: bool = False, faults: str = '') -> None:
         self.speed = speed
         self.maximize = maximize
-        # faults injected by the simulator, eg. 'drop=25:7;reject=22:8193:250'
+        # faults injected by the simulator, eg. 'drop=25:10:3;reject=22:8193:250;dropwrite=23:4'
         self.faults = faults
         self.rejects = {tuple(int(x) for x in f.split('=', 1)[1].split(':')) for f in faults.split(';') if f.startswith('reject=')}
         # slaves whose 1st, (every+1)th, ... write the simulator leaves unanswered: pymodbus must get them through on a repeat
@@ -773,7 +773,7 @@ def main() -> None:
     ap.add_argument('--speed', type=float, default=4.0)
     ap.add_argument('--port', type=int, default=5020)
     ap.add_argument('--maximize', action='store_true', help='maximize the window, as used at the roaster')
-    ap.add_argument('--faults', default='', help="faults injected by the simulator, eg. 'drop=25:7;reject=22:8193:250'")
+    ap.add_argument('--faults', default='', help="faults injected by the simulator, eg. 'drop=25:10:3;reject=22:8193:250;dropwrite=23:4'")
     args = ap.parse_args()
     session = Path(os.environ.get('ARTISAN_SESSION_DIR', Path.home() / 'artisan-sessions'))
     session.mkdir(parents=True, exist_ok=True)

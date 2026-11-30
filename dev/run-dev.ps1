@@ -8,7 +8,7 @@
     %LOCALAPPDATA%\artisan-scope\Artisan-Dev, so it never touches the installed Artisan's settings.
     Interaction logs go to ~/artisan-sessions (override with ARTISAN_SESSION_DIR).
 
-    Close the installed Artisan first: a second running instance opens as the read-only ArtisanViewer.
+    Close the installed Artisan first: only one of them can use the roaster's port (the dev build starts, but warns).
 
 .EXAMPLE
     .\dev\run-dev.ps1 -CopySettings   # first run: start from a copy of the installed Artisan's settings

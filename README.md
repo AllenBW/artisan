@@ -1,130 +1,93 @@
-<img align="right" src="https://raw.githubusercontent.com/artisan-roaster-scope/artisan/master/wiki/screenshots/artisan.png" width="70">
+Artisan, tailored for the FZ94
+==============================
 
-artisan scope
-==========
-visual scope for coffee roasters
+My fork of [Artisan](https://github.com/artisan-roaster-scope/artisan), the open-source software for recording, analysing and controlling coffee roasts. It's tailored to one machine: a Coffee-Tech FZ94 EVO, run from a Windows touch screen over Modbus.
 
-[![Latest release](https://img.shields.io/github/release/artisan-roaster-scope/artisan.svg)](https://github.com/artisan-roaster-scope/artisan/releases/latest)
-[![Pre-release](https://img.shields.io/github/release-pre/artisan-roaster-scope/artisan.svg)](https://github.com/artisan-roaster-scope/artisan/releases/continuous)
-![Github Latest Releases](https://img.shields.io/github/downloads/artisan-roaster-scope/artisan/latest/total)
-![License](https://img.shields.io/github/license/artisan-roaster-scope/artisan.svg)
-[![Windows/Mac/Linux build](https://img.shields.io/appveyor/ci/roasterdave/artisan.svg?label=Windows/Mac/Linux%20builds)](https://ci.appveyor.com/project/roasterdave/artisan)
-[![pylint](https://github.com/artisan-roaster-scope/artisan/actions/workflows/pylint.yaml/badge.svg?branch=master&event=push)](https://github.com/artisan-roaster-scope/artisan/actions?query=workflow:pylint+event:push+branch:master)
-[![Mypy](https://github.com/artisan-roaster-scope/artisan/actions/workflows/mypy.yml/badge.svg?branch=master)](https://github.com/artisan-roaster-scope/artisan/actions/workflows/mypy.yml)
-[![Ruff](https://github.com/artisan-roaster-scope/artisan/actions/workflows/ruff.yaml/badge.svg?branch=master)](https://github.com/artisan-roaster-scope/artisan/actions/workflows/ruff.yaml)
-[![pytest](https://github.com/artisan-roaster-scope/artisan/actions/workflows/pytest.yaml/badge.svg?branch=master)](https://github.com/artisan-roaster-scope/artisan/actions/workflows/pytest.yaml)
-![coverage](./src/coverage.svg)
-[![pre-commit](https://img.shields.io/badge/pre--commit-enabled-brightgreen?logo=pre-commit&logoColor=white)](https://github.com/pre-commit/pre-commit)
-![Made in Bavaria](https://raw.githubusercontent.com/artisan-roaster-scope/artisan/refs/heads/master/wiki/screenshots/with-love-from-bavaria.svg)
+Upstream Artisan supports hundreds of machines and devices. This fork adds what I wanted at this one roaster:
+- a touch roast screen;
+- a guide that reads the roast as it happens;
+- a record of what I changed during the roast and how the coffee tasted;
+- Claude as an assistant that can read every roast but can't touch the roaster.
+
+No change reaches the roaster until it has passed an end-to-end test against a simulated roaster, including a run where the simulator fails on purpose.
+
+> **This is a personal fork, not an Artisan release.** There are no builds, and it's only run and tested on Windows with this roaster. For Artisan itself, use the [official downloads](https://artisan-scope.org/download/).
 
 
-*WARNING: pre-release (continuous) builds may not work.  Use at your own risk.*
+What the fork adds
+------------------
+
+### At the roaster
+
+- **Touch roast screen:**
+  - fan and drum −/+ buttons with one-tap presets;
+  - buttons that stay put, and one large button for the next roast mark;
+  - BEAN / IN / OUT tiles that are always visible;
+  - a charge preset;
+  - a roast setup that picks a matched background roast from past roasts;
+  - a weigh-out keypad that subtracts the container and checks the weight loss.
+- **Guide.** Shows preheat readiness, phase times against the background roast, a first-crack ETA, live development time and ratio, and the cool-down after DROP.
+- **Heating elements.** Left / center / right on-off buttons. Each switch is logged as an event and drawn as a lane on the graph.
+- **Roast level countdown.** Names the level reached (Half City to Full City, using this roaster's own limits) and counts down to the next one, or to a target level with alerts.
+- **Tasting and grind log.** Brew method, grind, dose, yield, time, a score and a development verdict, with *Start from last*.
+
+### Claude, read-only
+
+- **MCP server** (`http://127.0.0.1:8765/mcp`) and an in-app **Claude panel**. Claude can:
+  - follow the live roast;
+  - look up and compare past roasts and tastings;
+  - add notes and tastings.
+
+  It has no tool that changes fan, drum, heat or roast marks.
+
+### Reliability
+
+- **Modbus.**
+  - A lost reply costs only that channel's reading, not the whole read pass.
+  - Every write is confirmed: the panel shows *sending…* until the drive answers, and flags the command if it doesn't.
+- **Roast archive.** Every roast and the tasting log are committed to a git repository and pushed after each save.
+
+### Testing and updates
+
+- **Simulated FZ94** ([`dev/fz94_sim.py`](dev/fz94_sim.py)). A Modbus TCP server with the roaster's slave IDs and registers, replaying a typical logged roast.
+- **End-to-end test** ([`dev/e2e-test.ps1`](dev/e2e-test.ps1)).
+  - Operates the app through a full roast by touch.
+  - Checks the result against the interaction log, the Modbus trace, the saved `.alog` and the screen recording: about 250 checks.
+  - `-Faults` makes the simulator drop readings, reject a command and leave writes unanswered.
+- **Safe updates** ([`dev/update.ps1`](dev/update.ps1)).
+  - Builds a commit outside the working copy and runs both test runs on it.
+  - Only then does the roaster's desktop shortcut switch to the new build. `-Rollback` goes back.
+- **Capture for review.** Interaction log, Modbus trace and screen recording, all started with the roaster build.
 
 
-Summary
--------
-
-artisan scope is a software that helps coffee roasters record, analyze, and control roast profiles. When used in conjunction with a thermocouple data logger or a proportional–integral–derivative controller (PID controller), this software can automate the creation of roasting metrics to help make decisions that influence the final coffee flavor.
-
-artisan scope is listed on [Awesome Python Applications](https://github.com/mahmoud/awesome-python-applications).
-
-Donations
----------
-
-This software is open-source and absolutely free to use, also in commercial settings.
-
-If you think artisan scope is useful to you, contribute financially to its further development. Send any amount via my [PayPal.Me page](https://www.paypal.me/MarkoLuther). Thanks!
-
-> *Home roasting enthusiasts often donate 10-100.- (in $ or EUR), while small roasting businesses and consultant that use Artisan in their daily work tend to donate 100-300.- (in $ or EUR). For extra tech support, please inquire.*
-
-
-![](https://github.com/artisan-roaster-scope/artisan/blob/master/wiki/screenshots/artisan-cover.png?raw=true)
-
-[Download](https://artisan-scope.org/download/) (macOS/Windows/Linux/RPi)
-
-[Installation Instructions](https://github.com/artisan-roaster-scope/artisan/blob/master/wiki/Installation.md)
-
-[Documentation](https://artisan-scope.org/docs/)
-
-
-PLEASE FOLLOW AND TAG US!
-&nbsp;&nbsp;&nbsp;&nbsp;<a href="https://www.facebook.com/ArtisanScope"><img src="https://github.com/artisan-roaster-scope/artisan/blob/master/wiki/screenshots/facebook-square.svg?raw=true" width="30"></a>&nbsp;&nbsp;&nbsp;<a href="https://www.instagram.com/artisanscope/"><img src="https://github.com/artisan-roaster-scope/artisan/blob/master/wiki/screenshots/instagram-square.svg?raw=true" width="30"></a>&nbsp;&nbsp;&nbsp;<a href="https://www.youtube.com/channel/UCEp-DH_Y7sBR3-X3FWomgog"><img src="https://github.com/artisan-roaster-scope/artisan/blob/master/wiki/screenshots/youtube-svgrepo-com.svg?raw=true" width="30"></a>&nbsp;&nbsp;&nbsp;<a href="https://fosstodon.org/@artisan"><img src="https://github.com/artisan-roaster-scope/artisan/blob/master/wiki/screenshots/mastodon-icon-svgrepo-com.svg?raw=true" width="30"></a>&nbsp;&nbsp;&nbsp;<a href="https://www.linkedin.com/company/artisan-plus"><img src="https://github.com/artisan-roaster-scope/artisan/blob/master/wiki/screenshots/linkedin-svgrepo-com.svg?raw=true" width="30"></a>
-
-
-
-<a id="version_history"></a>
-Version History
+Getting started
 ---------------
 
+Windows only. Every script and setting is described in [dev/README.md](dev/README.md).
 
-[Detailed Release History](wiki/ReleaseHistory.md)
+```powershell
+.\dev\setup-dev.ps1        # Git, uv, FFmpeg, Python 3.14 and the dependencies
+.\dev\run-dev.ps1          # Artisan from source, with its own settings
+.\dev\e2e-test.ps1         # a full roast against the simulator (-Faults for the fault run)
+.\dev\update.ps1 -Pull     # release the newest pushed commit to the roaster if the tests pass
+```
+
+The end-to-end test takes over the screen for about five minutes per run. Run it on AC power, with the screen unlocked.
 
 
-| Version | Date  | Comment |
-|---------|------:|---------|
-| [v4.2.0](https://artisan-scope.org/release/Artisan-v4.2/) | Jun&nbsp;30,&nbsp;2026 | Adds support for [ROEST](https://artisan-scope.org/machines/roest/), [Orbiter](https://artisan-scope.org/machines/orbiter/), [Pratter](https://artisan-scope.org/machines/pratter/), [Probat G/UG 2026](https://artisan-scope.org/machines/probat/), [Neuhaus Neotec](https://artisan-scope.org/machines/neuhaus/), [North Roasters](https://artisan-scope.org/machines/north/), and the [MQTT protocol](https://artisan-scope.org/devices/mqtt/). <br>:heart: <b>Release Sponsor: [LABEL!STEN](https://labelisten.com/)</b> :heart: |
-| [v4.0.2](https://github.com/artisan-roaster-scope/artisan/releases/tag/v4.0.2) | Feb&nbsp;7,&nbsp;2026 | Bug fixes |
-| [v4.0.0](https://github.com/artisan-roaster-scope/artisan/releases/tag/v4.0.0) | Jan&nbsp;28,&nbsp;2026 | Adds UI modes, adds support for [Lebrew RoastSee NEXT](https://lebrewtech.com/products/roastsee-next) and [Acaia Pyxis Black (2025)](https://eu.acaia.co/products/pyxis-black), 2DOF software PID implementation with interpolated gain scheduling, bumpless transfer and filtering, general stability and performance improvements.<br>:heart: <b>Release Sponsor: [artisan.plus](https://artisan.plus/)</b> :heart: |
-| [v3.4.0](https://github.com/artisan-roaster-scope/artisan/releases/tag/v3.4.0) | Oct&nbsp;31,&nbsp;2025 | Adds support for [Kraffe](https://artisan-scope.org/machines/kraffe/), [Berto](https://artisan-scope.org/machines/berto/), [Nordic PLC](https://artisan-scope.org/machines/nordic/), [Prisma](https://artisan-scope.org/machines/prisma/), additional [Easyster](https://artisan-scope.org/machines/easyster/) and [Proaster](https://artisan-scope.org/machines/proaster/) models, the latest [Cogen](https://artisan-scope.org/machines/cogen/) and [Toper](https://artisan-scope.org/machines/toper/) roasters, and updates setups for [Sweet Coffee Italia](https://artisan-scope.org/machines/sci/) and [Joper](https://joper-roasters.com/) machines. Adds support for [Tasi TA612C 4-channel](https://artisan-scope.org/devices/meters/) and [Shelly energy meters](https://artisan-scope.org/devices/shelly/), as well as the ability to import Cropster profiles through drag-and-drop. Enables multi-day coffee fermentation experiments. Adds Czech and improved Chinese, Korean, and Spanish localizations. Updates the internal PID algorithm with advanced algorithmic and the app icon for the glass era (last version featuring legacy builds supporting macOS 10.13+ and Window 8).<br>:heart: <b>Release Sponsor: [artisan.plus](https://artisan.plus/)</b> :heart: |
-| [v3.2.0](https://github.com/artisan-roaster-scope/artisan/releases/tag/v3.2.0) | Jun&nbsp;23,&nbsp;2025 | Adds [batch manager](https://doc.artisan.plus/docs/batch-manager) and support for the Acaia relay scales [UMBRA](https://acaia.co/products/umbra-lunar) and [COSMO](https://buy.artisan.plus/Acaia-Cosmo-Scale) (last version supporting macOS 12, Ubuntu 22.04 and RedHat 8.4).<br>:heart: <b>Release Sponsor: [Acaia](https://acaia.co/)</b> :heart: |
-| [v3.1.4](https://github.com/artisan-roaster-scope/artisan/releases/tag/v3.1.4) | May&nbsp;1,&nbsp;2025 | Fixes backward compatibility with some existing MODBUS configurations broken by v3.1.2 |
-| [v3.1.2](https://github.com/artisan-roaster-scope/artisan/releases/tag/v3.1.2) | Apr&nbsp;30,&nbsp;2025 | Adds roast defects weight, event replay ramping, event dragging, [Aillio Bullet R2](https://artisan-scope.org/machines/aillio/) support, [IMF machine control](https://artisan-scope.org/machines/imf/) setups, extended support for [Giesen machines](https://artisan-scope.org/machines/giesen/), fixes [Loring autoCHARGE/DROP](https://artisan-scope.org/machines/loring/), adds [Carmomaq's Stratto Lab sample roaster](https://artisan-scope.org/machines/carmomaq/), [Phidget motor controllers](https://artisan-scope.org/devices/phidgets/#45-dc-motor-control), support for energy meters, [ROEST CSV import](https://artisan-scope.org/machines/roest/), improved Cropster import, many small fixes and UI improvements |
-| [v3.1.0](https://github.com/artisan-roaster-scope/artisan/releases/tag/v3.1.0) | Nov&nbsp;22,&nbsp;2024 | Adds support for induction heated [Gemma machines by Sweet Coffee Italia](https://artisan-scope.org/machines/sci/), the latest [Santoker machines](https://artisan-scope.org/machines/santoker/) connecting via Bluetooth, [Primo roasting machines](https://artisan-scope.org/machines/primo/), [ColorTrack](https://artisan-scope.org/devices/colortrack/) sensors, [Stronghold](https://stronghold.coffee/) profile import, and [Phidget stepper controllers](https://artisan-scope.org/devices/phidgets/) and more.<br>:heart: <b>Release Sponsor: [Algrano](https://algrano.com/artisan?utm_source=artisan_blog&utm_medium=referral&utm_campaign=algrano_x_artisan&utm_content=blog)</b> :heart: |
-| [v3.0.2](https://github.com/artisan-roaster-scope/artisan/releases/tag/v3.0.2) | Aug&nbsp;20,&nbsp;2024 | Bug fixes |
-| [v3.0.0](https://github.com/artisan-roaster-scope/artisan/releases/tag/v3.0.0) | Aug&nbsp;1,&nbsp;2024 | Adds [roast scheduling](https://doc.artisan.plus/docs/schedule/) support<br>:heart: <b>Release Sponsor: [artisan.plus](https://artisan.plus/)</b> :heart: |
-| [v2.10.4](https://github.com/artisan-roaster-scope/artisan/releases/tag/v2.10.4) | Mar&nbsp;21,&nbsp;2024 | Bug fixes |
-| [v2.10.2](https://github.com/artisan-roaster-scope/artisan/releases/tag/v2.10.2) | Feb&nbsp;29,&nbsp;2024 | Adds support for machines from [Mill City Roasters](https://millcityroasters.com/), the [IKAWA PRO X](https://www.ikawacoffee.com/), the standard WinUSB driver for the [Aillio R1](https://aillio.com/) on Windows, the [Digi-Sense 20250-07 IR](https://www.coleparmer.com/i/digi-sense-ir-thermometer-thermocouple-probe-input-and-nist-traceable-calibration-30-1/2025007), and the [Extech 42570 IR](https://www.extech-online.com/index.php?main_page=product_info&cPath=78_21_35&products_id=99).<br>|
-| [v2.10.0](https://github.com/artisan-roaster-scope/artisan/releases/tag/v2.10.0) | Nov&nbsp;28,&nbsp;2023 | Adds support for [Bühler Roastmaster](https://www.buhlergroup.com/global/de/products/roastmaster_coffeeroaster.html), [Joper](https://joper-roasters.com/), and [Cogen](https://cogen-company.com/) roasting machines, the Phidget [DAQ1000](https://phidgets.com/?prodid=622), [DAQ1200](https://phidgets.com/?prodid=623), [DAQ1300](https://phidgets.com/?prodid=624), [DAQ1301](https://phidgets.com/?prodid=625), macOS AppleSilicon support, Raspbian Bookworm 64bit build, extra devices to [Roast Comparator](https://artisan-roasterscope.blogspot.com/2020/05/roast-comparator.html) and many performance and stability improvements.<br>:heart: <b>Release Sponsor: [Paolo Scimone Coffee Consulting](https://www.paoloscimone.com/)</b> :heart:|
-| [v2.8.4](https://github.com/artisan-roaster-scope/artisan/releases/tag/v2.8.4) | Jun&nbsp;21,&nbsp;2023 | Adds official integration with [Kaleido](https://www.kaleido-roaster.com/) roasters as well as dark mode support on Windows and Linux (last version supporting macOS 11, but newer legacy builds still support macOS 10.13 and newer)<br>:heart: <b>Release Sponsor: [BC Roasters](https://bcroasters.com/)</b> :heart: |
-| [v2.8.2](https://github.com/artisan-roaster-scope/artisan/releases/tag/v2.8.2) | Dec&nbsp;21,&nbsp;2022 | Adds support for [Sivetz fluid bed roasting machines](https://artisan-scope.org/machines/sivetz/), [Santoker Q Series and R Series roasters](https://artisan-scope.org/machines/santoker/), the [Yocto Watt module](https://artisan-scope.org/devices/yoctopuce/#Yocto-Watt), the [Phidget DAQ1500](https://artisan-scope.org/devices/phidgets/#DAQ1500), and speeds up the [Designer](https://artisan-roasterscope.blogspot.com/2019/05/using-artisan-designer.html) (last version supporting macOS 10.15, but legacy builds of v2.8 still supports macOS 10.13+) |
-| [v2.8.0](https://github.com/artisan-roaster-scope/artisan/releases/tag/v2.8.0) | Oct&nbsp;21,&nbsp;2022 | Adds support for new [Besca models](https://artisan-scope.org/machines/besca/), [Diedrich DR machines](https://artisan-scope.org/machines/diedrich/), [Titanium Roasters](https://artisan-scope.org/machines/titanium/), Eurotherm variants of [San Franciscan machines](https://artisan-scope.org/machines/sf/), the [Plugin Roast 2.0 module](https://www.pluginroast.com.br/) and [CMS machines from  Coffee Machines Sale](https://artisan-scope.org/machines/cms/), adds [Roast Comparator](https://artisan-roasterscope.blogspot.com/2020/05/roast-comparator.html) phases widget and auto time axis modes<br>:heart: <b>Release Sponsor: [Coffee Machines Sales](https://cmsale.com/)</b> :heart: |
-| [v2.6.0](https://github.com/artisan-roaster-scope/artisan/releases/tag/v2.6.0) | Mar&nbsp;11,&nbsp;2022 | Adds support for a number of additional machines, the new [Phidget HUB0001](https://www.phidgets.com/?prodid=1202) and the [Phidget VCP100x](https://www.phidgets.com/?tier=3&catid=16&pcid=14&prodid=953) modules, the new generation [Acaia](https://acaia.co/) [Pearl-S](https://acaia.co/collections/coffee-scales/products/pearl-model-s)/[Pearl2021](https://acaia.co/collections/coffee-scales/products/pearl)/[Lunar2021](https://acaia.co/products/lunar_2021) scales, adds a CHARGE timer, quadratic and RoR projections, an enhanced cursor coordinates widget, LCD cursor function, PDF reports, BBP support to [Roast Comparator](https://artisan-roasterscope.blogspot.com/2020/05/roast-comparator.html), some [Roast Simulator](https://artisan-roasterscope.blogspot.com/2020/05/roast-simulator.html) enhancements, a slider mapping calculator, an [artisan.plus](https://artisan.plus) custom blend editor, notifications, many keyboard shortcuts, Ukrainian localization, performance and stability improvements as well as macOS and Windows legacy builds<br>:heart: <b>Release Sponsor: [Showroom Coffee](https://showroomcoffee.com/)</b> :heart: |
-| [v2.4.6](https://github.com/artisan-roaster-scope/artisan/releases/tag/v2.4.6)  | Jul&nbsp;30,&nbsp;2021 | Adds [energy and CO2 calculator](https://artisan-roasterscope.blogspot.com/2021/07/tracking-energy-consumption-co2.html), new setups for [Probat UG and G Series machines](https://artisan-scope.org/machines/kirsch/) with control functionality, the new [FZ94 EVO](https://www.coffee-tech.com/products/shop-roasters/fz94-evo/) machine by [Coffee-Tech](https://artisan-scope.org/machines/coffeetech/), as well as machines of [Roastmax](https://artisan-scope.org/machines/roastmax/), [Craftsmith](https://artisan-scope.org/machines/craftsmith/) and [Carmomaq](https://artisan-scope.org/machines/roastmax/), updates [Giesen setups](https://artisan-scope.org/machines/giesen/) to control additional actors on larger machines, adds support for the [Yoctopuce modules Yocto-0-10V-Rx, Yocto-milliVolt-Rx and Yocto-Serial](https://artisan-scope.org/devices/yoctopuce/), extends Chinese and Spanish translations and adds translations for Vietnamese, Danish, Latvian, Slovak and Scottish (last version supporting Windows 8, but legacy build of v2.6.0 supports Windows 8)<br>:heart: <b>Release Sponsor: [Sweet Maria's](https://github.com/artisan-roaster-scope/artisan/blob/v2.4.6)</b> :heart: |
-| [v2.4.4](https://github.com/artisan-roaster-scope/artisan/releases/tag/v2.4.4)  | Dec 14, 2020 | Adds machine setups for the [Nordic PLC](https://artisan-scope.org/machines/nordic/) and [Fabrica Roasters](https://artisan-scope.org/machines/fabrica/), importers for [Rubasse](https://rubasseroasters.com/) and [Aillio](https://aillio.com/) RoastWorld, as well as PID Ramp/Soak pattern actions and templates (last version supporting Raspbian Stretch) |
-| [v2.4.2](https://github.com/artisan-roaster-scope/artisan/releases/tag/v2.4.2)  | Oct&nbsp;2,&nbsp;2020 | Adds [support for machines of over 40 brands](https://artisan-scope.org/machines/index) including the [Probat PIII series](https://www.probat.com/en/products/shoproaster/produkte/roasters/p-series-probatino/), [IKAWA v3 CSV](https://www.ikawacoffee.com/) and [RoastLog profile](https://roastlog.com/) import,  "[Source Han Sans](https://en.wikipedia.org/wiki/Source_Han_Sans)" and "[WenQuanYi Zen Hei](https://en.wikipedia.org/wiki/WenQuanYi)" font options providing complete Chinese, Korean and Japanese character sets, sliders Bernoulli mode, and [WebSocket communication](https://artisan-scope.org/devices/websockets/) (last version supporting macOS 10.13 and 10.14; note that legacy builds of v2.6.0 and v2.8.0 again supports those systems) |
-| [v2.4.0](https://github.com/artisan-roaster-scope/artisan/releases/tag/v2.4.0) | Jun 3, 2020 | Adds [Roast Comparator](https://artisan-roasterscope.blogspot.com/2020/05/roast-comparator.html), [Roast Simulator](https://artisan-roasterscope.blogspot.com/2020/05/roast-simulator.html), and [Profile Transposer](https://artisan-roasterscope.blogspot.com/2020/05/profile-transposer.html), Cropster, IKAWA and Giesen Software profile import, flexible [automatic file name generator](https://artisan-roasterscope.blogspot.com/2020/05/autosave-file-naming.html), [special event annotations](https://artisan-roasterscope.blogspot.com/2020/05/special-events-annotations.html), large PhasesLCDs, support for [Twino/Ozstar roasting machines](https://artisan-scope.org/machines/twino-ozstar/) and the [Giesen IR sensor](https://artisan-scope.org/machines/giesen/), S7 and MODBUS protocol optimizations and extensions, support for additional Phidgets and Yoctopuce IO modules |
-| [v2.1.2](https://github.com/artisan-roaster-scope/artisan/releases/tag/v2.1.2)  | Dec&nbsp;24,&nbsp;2019 | Bug fixes |
-| [v2.1.1](https://github.com/artisan-roaster-scope/artisan/releases/tag/v2.1.1)  | Nov&nbsp;29,&nbsp;2019 | Bug fixes |
-| [v2.1.0](https://github.com/artisan-roaster-scope/artisan/releases/tag/v2.1.0) | Nov&nbsp;26,&nbsp;2019 | Adds [profile analyzer](https://artisan-roasterscope.blogspot.com/2019/11/analyzer.html), [extended symbolic formulas](https://artisan-roasterscope.blogspot.com/2019/11/symbolic-formulas-basics-new-variables.html), [background images](https://artisan-roasterscope.blogspot.com/2019/11/background-images.html), forward looking alarms and alarms triggered by temperature differences, support for the [Atilla](https://www.atilla.com.br/) GOLD plus 7" II, the [Besca Bee sample roaster](https://www.bescaroasters.com/roaster-detail/14/Sample-Roasters/Besca-Bee-Coffee-Roaster), additional [Coffed](https://coffed.pl/en) machines (SR3/5/15/25/60), [Coffeetool Rxx](https://coffeetool.gr/product-category/coffeeroasters/) machines with control, and [popular Phidget sets](https://artisan-scope.org/devices/phidget-sets/) (incl. the one featured in [On Idle Noise](https://artisan-roasterscope.blogspot.com/2019/03/on-idle-noise.html)) |
-| [v2.0.0](https://github.com/artisan-roaster-scope/artisan/releases/tag/v2.0.0)  | Jun&nbsp;4,&nbsp;2019 | New icon and new look! Adds support for the [artisan.plus](https://artisan.plus/) inventory management service, [Coffee-Tech Engineering Silon ZR7](https://www.coffee-tech.com/products/shop-roasters/silon-zr-7-shop-roaster/), [Has Garanti HGS and HSR series](http://www.hasgaranti.com.tr/en/products/shop-type-products/shop-type-roasting-coffee-machine.html), [Kaldi Fortis](https://eng.homecaffe.net/product/kaldi-fortis-grande-coffee-roaster/126/category/223/display/1/), and the forthcoming [Behmor 1kg](https://behmor.com/jake-kilo-roaster/) |
-| [v1.6.2](https://github.com/artisan-roaster-scope/artisan/releases/tag/v1.6.2) | Mar&nbsp;20,&nbsp;2019 | Enables communication with Phidgets under the Mac OS X 10.14 security framework |
-| [v1.6.1](https://github.com/artisan-roaster-scope/artisan/releases/tag/v1.6.1) | Mar&nbsp;10,&nbsp;2019 | Adds support for the [Sedona Elite 2in1 roaster](http://www.buckeyecoffee.com/sedona-elite-roasters.html), the [Probat Roaster Middleware](https://www.probat.com/en/products/shoproaster/produkte/roasters/probatone-series/), the [Aillio R1](https://aillio.com/) v2 firmware incl. the new [IBTS IR sensor](https://medium.com/@aillio/the-start-of-something-39aa01d08fa9), the Phidgets [REL1000](https://www.phidgets.com/?tier=3&catid=46&pcid=39&prodid=966), [REL1100](https://www.phidgets.com/?tier=3&catid=46&pcid=39&prodid=720), [REL1101](https://www.phidgets.com/?tier=3&catid=46&pcid=39&prodid=721), and [DAQ1400](https://www.phidgets.com/?tier=3&catid=49&pcid=42&prodid=961), the Phidget RC Servo API ([Phidget RCC 1000](https://www.phidgets.com/?tier=3&catid=21&pcid=18&prodid=1015), [Phidget 1061](https://www.phidgets.com/?tier=3&catid=21&pcid=18&prodid=1032), and [Phidget 1066](https://www.phidgets.com/?tier=3&catid=21&pcid=18&prodid=1044)), the [Yocotopuce Meteo](http://www.yoctopuce.com/EN/products/usb-environmental-sensors/yocto-meteo-v2) ambient sensor and the [Yocotopuce IR](http://www.yoctopuce.com/EN/products/usb-environmental-sensors/yocto-temperature-ir) module, adds Brazilian portuguese translations and updated French translations |
-| [v1.5.0](https://github.com/artisan-roaster-scope/artisan/releases/tag/v1.5.0)  | Oct&nbsp;17,&nbsp;2018 | Adds [ArtisanViewer mode](https://artisan-roasterscope.blogspot.com/2020/06/working-together-artisan-artisanviewer.html), Phidgets IO VoltageRatio, Program 78 and Program 910 devices, and support for manual [Besca roasting machines](https://www.bescaroasters.com/) |
-| [v1.4.0](https://github.com/artisan-roaster-scope/artisan/releases/tag/v1.4.0) | Oct&nbsp;3,&nbsp;2018 | Adds time guide, additional PhasesLCD configurations, export/convert to Excel and import/export to Probat Pilot v1.4, channel tare, playback DROP event, always ON mode, support for ambient data and Phidget ambient sensors [HUM1000](https://www.phidgets.com/?tier=3&catid=14&pcid=12&prodid=644) and [PRE1000](https://www.phidgets.com/?tier=3&catid=64&pcid=57&prodid=719), [PID P-on-Measurement/Input mode](http://brettbeauregard.com/blog/2017/06/introducing-proportional-on-measurement/), improved curve smoothing, machine support for [Atilla GOLD plus 7"](http://www.atilla.com.br/p/atilla-5kg-gold-plus/), [Besca roasting machines](https://www.bescaroasters.com/), [Coffee-Tech Engineering Ghibli](https://www.coffee-tech.com/products/commercial-roasters/ghibli-r15/) and [Diedrich Roasters](https://www.diedrichroasters.com/)
-| [v1.3.1](https://github.com/artisan-roaster-scope/artisan/releases/tag/v1.3.1) | May&nbsp;20,&nbsp;2018 | Adds support for [Fuji PID PXF](https://www.fujielectric.com/products/instruments/products/controller/PXF.html) |
-| [v1.3.0](https://github.com/artisan-roaster-scope/artisan/releases/tag/v1.3.0) | Apr&nbsp;15,&nbsp;2018 | Adds Siemens S7 support, MODBUS BCD decode, color themes, extraction yield calculator, support for machines of [Aillio](https://aillio.com/), [BC Roasters](http://www.buckeyecoffee.com/), [Bühler](http://www.buhlergroup.com/), [Coffed](http://coffed.pl/), [Coffee-Tech](https://www.coffee-tech.com/), [Coffeetool](http://coffeetool.gr/), [Giesen](http://www.giesencoffeeroasters.eu/), [IMF](http://www.imf-srl.com/), [K+M](https://www.kirschundmausser.de/), [Loring](https://loring.com/), [Proaster](http://proaster.coffee/), [San Franciscan](http://www.sanfranroaster.com/), [Toper](http://www.toper.com/), [US Roaster Corp](http://www.usroastercorp.com/) |
-| [v1.2.0](https://github.com/artisan-roaster-scope/artisan/releases/tag/v1.2.0) | Dec&nbsp;21,&nbsp;2017 | Adds [replay by temperature](https://artisan-roasterscope.blogspot.de/2017/10/profile-templates.html), support for [Phidgets API v22](https://www.phidgets.com/docs/Operating_System_Support), Phidgets USB devices [USB 1002](https://www.phidgets.com/?tier=3&catid=2&pcid=1&prodid=2), [1014](https://www.phidgets.com/?tier=3&prodid=9), [1017](https://www.phidgets.com/?tier=3&catid=46&pcid=39&prodid=15) and VINT devices [HUB0000](https://www.phidgets.com/?tier=3&catid=2&pcid=1&prodid=643), [TMP1100](https://www.phidgets.com/?tier=3&catid=14&pcid=12&prodid=725), [TMP1101](https://www.phidgets.com/?tier=3&catid=64&pcid=57&prodid=726), [TMP1200](https://www.phidgets.com/?tier=3&catid=14&pcid=12&prodid=968), [OUT1000](https://www.phidgets.com/?view=search&q=OUT1000),[OUT1001](https://www.phidgets.com/?tier=3&catid=2&pcid=1&prodid=712), [OUT1002](https://www.phidgets.com/?tier=3&catid=2&pcid=1&prodid=713), [OUT1100](https://www.phidgets.com/?tier=3&catid=2&pcid=1&prodid=714), [VOLTCRAFT PL-125-T2](https://www.conrad.de/de/temperatur-messgeraet-voltcraft-pl-125-t2-200-bis-1372-c-fuehler-typ-k-j-kalibriert-nach-werksstandard-ohne-zertifi-1012836.html), as well as the [VOLTCRAFT PL-125-T4](https://www.conrad.de/de/temperatur-messgeraet-voltcraft-pl-125-t4-200-bis-1372-c-fuehler-typ-k-j-kalibriert-nach-werksstandard-ohne-zertifi-1013036.html), improved RoR and dropout handling  (last version supporting Mac OS X 10.12 and Linux glibc 2.17; first version requiring the Phidget v22 driver)|
-| [v1.1.0](https://github.com/artisan-roaster-scope/artisan/releases/tag/v1.1.0) | Jun&nbsp;10,&nbsp;2017 | Adds [Recent Roast Properties](https://artisan-roasterscope.blogspot.de/2017/06/recent-roast-properties.html), [Aillio Bullet R1](https://aillio.com) profile import and support for [Probat Probatone 2](https://artisan-roasterscope.blogspot.de/2017/06/probat-probatone.html) (last version supporting OS X 10.9, Windows XP/7 and 32bit OS versions; last version supporting the Phidget v21 driver)|
-| [v1.0.0](https://github.com/artisan-roaster-scope/artisan/releases/tag/v1.0.0) | Feb&nbsp;24,&nbsp;2017 | Adds [internal software PID](https://artisan-roasterscope.blogspot.de/2016/11/pid-control.html), external MODBUS PID control, Apollo DT301, Extech 755, fast MODBUS RTU, [AUC](https://artisan-roasterscope.blogspot.de/2016/11/area-under-curve-auc.html), RPi build, and additional translations |
-| [v0.9.9](https://github.com/artisan-roaster-scope/artisan/releases/tag/v0.9.9) | Mar&nbsp;14,&nbsp;2016 | Adds [batch and ranking reports, batch conversions, follow-background for Fuji PIDs, additional keyboard short cuts, and designer improvements](https://artisan-roasterscope.blogspot.de/2016/03/artisan-v099.html) (last version supporting OS X 10.7 and 10.8) |
-| [v0.9.8](https://github.com/artisan-roaster-scope/artisan/releases/tag/v0.9.8) | Oct&nbsp;21,&nbsp;2015 | Adds US weight and volume units and extended [symbolic expressions and plotter](http://artisan-roasterscope.blogspot.de/2015/10/signals-symbolic-assignments-and-plotter.html), [ln()/x^2 approximations](http://artisan-roasterscope.blogspot.de/2015/10/natural-roasts.html) |
-| [v0.9.7](https://github.com/artisan-roaster-scope/artisan/releases/tag/v0.9.7) | Jul&nbsp;29,&nbsp;2015 | Bug fixes |
-| [v0.9.6](https://github.com/artisan-roaster-scope/artisan/releases/tag/v0.9.6) | Jul&nbsp;20,&nbsp;2015 | Bug fixes |
-| [v0.9.5](https://github.com/artisan-roaster-scope/artisan/releases/tag/v0.9.5) | Jul&nbsp;6,&nbsp;2015 | Adds [Batch counter](https://artisan-roasterscope.blogspot.de/2015/07/batch-counter.html) and app settings export/import (last Windows Celeron and Mac OS X 10.6 version)|
-| [v0.9.4](https://github.com/artisan-roaster-scope/artisan/releases/tag/v0.9.4) | Jun,&nbsp;6,&nbsp;2015 | Bug fixes |
-| [v0.9.3](https://github.com/artisan-roaster-scope/artisan/releases/tag/v0.9.3) | May&nbsp;15,&nbsp;2015 | Adds Phidget [1051](https://www.phidgets.com/?tier=3&catid=14&pcid=12&prodid=43), [Hottop KN-8828B-2K+](http://artisan-roasterscope.blogspot.de/2015/05/hottop-kn-8828b-2k.html), and one extra background curve |
-| [v0.9.2](https://github.com/artisan-roaster-scope/artisan/releases/tag/v0.9.2) | Jan&nbsp;16,&nbsp;2015 | Bug fixes |
-| v0.9.1 | Jan, 3, 2015 | Adds [Acaia](http://acaia.co/) scale support and WebLCD QR code |
-| v0.9.0 | Nov 17, 2014 | MODBUS ASCII/TCP/UDP, Yocto [Thermocouple](http://www.yoctopuce.com/EN/products/usb-environmental-sensors/yocto-thermocouple) and [PT100](http://www.yoctopuce.com/EN/products/usb-environmental-sensors/yocto-pt100), Phidget 1045 IR, Phidget 1046 Wheatstone Bridge wiring, Phidgets async mode, Polish translations, [LargeLCDs, WebLCDs](https://artisan-roasterscope.blogspot.de/2016/03/lcds.html), 2nd set of roast phases, [volume calculator](https://artisan-roasterscope.blogspot.de/2014/11/batch-volume-and-bean-density.html), moisture loss and organic loss, container tare, RoR delta span, [phasesLCDs showing Rao's development ratio](https://artisan-roasterscope.blogspot.de/2017/02/roast-phases-statistics-and-phases-lcds.html) |
-| v0.8.0 | May&nbsp;25,&nbsp;2014 | Phidget IO, Phidget remote, Arduino TC4 PID, Mastech MS6514 |
-| v0.7.5 | Apr&nbsp;6,&nbsp;2014 | Bug fixes |
-| v0.7.4 | Jan&nbsp;13,&nbsp;2014 | Bug fixes |
-| v0.7.3 | Jan&nbsp;12,&nbsp;2014 | Bug fixes |
-| v0.7.2 | Dec&nbsp;19,&nbsp;2013 | Bug fixes |
-| v0.7.1 | Dec&nbsp;2,&nbsp;2013 | Bug fixes |
-| v0.7.0 | Nov&nbsp;30,&nbsp;2013 | Phidget 1046/1048, phases LCDs, xkcd style, extended alarms, [Tonino](http://my-tonino.com/) support |
-| v0.6.0 | Jun&nbsp;14,&nbsp;2013 | Monitoring-only mode, sliders, extended alarms, [Modbus RTU](http://artisan-roasterscope.blogspot.de/2013/05/more-modbus.html), Amprobe TMD-56, [spike filter](http://artisan-roasterscope.blogspot.de/2013/05/fighting-spikes.html), additional localizations |
-| v0.5.6 | Nov&nbsp;8,&nbsp;2012 | Bug fixes  (last Mac OS X 10.4/10.5 version) |
-| v0.5.2 | Jul&nbsp;23,&nbsp;2011 | Delta DTA PID support, automatic CHARGE/DROP |
-| v0.5.0 | Jun&nbsp;10,&nbsp;2011 | HHM28, wheel graph, math plotter, multiple and [virtual devices, symbolic expressions](https://artisan-roasterscope.blogspot.de/2014/04/virtual-devices-and-symbolic-assignments.html), [custom buttons](http://artisan-roasterscope.blogspot.de/2013/02/events-buttons-and-palettes.html) |
-| v0.4.0 | Apr&nbsp;10,&nbsp;2011 | Localization, events replay, [alarms](http://artisan-roasterscope.blogspot.de/2013/03/alarms.html), profile designer |
-| v0.3.4 | Feb&nbsp;28,&nbsp;2011 | [Arduino TC4](http://www.mlgp-llc.com/arduino/public/arduino-pcb.html), TE VA18B, delta filter |
-| v0.3.3 | Feb&nbsp;13,&nbsp;2011 | Fuji PXR5/PXG5, manual device, keyboard shortcuts, Linux |
-| v0.3.0 | Jan&nbsp;11,&nbsp;2011 | New profile file format |
-| v0.2.0 | Dec&nbsp;31,&nbsp;2010 | CENTER 300, 301, 302, 303, 304, 305, 306, VOLTCRAFT K202, K204 300K, 302KJ, EXTECH 421509 |
-| v0.1.0 | Dec&nbsp;20,&nbsp;2010 | Initial release |
+Upstream
+--------
 
-----
+Artisan is developed by Rafael Cobo, Marko Luther and Dave Baxter, with many contributors.
+- [artisan-scope.org](https://artisan-scope.org)
+- [documentation](https://artisan-scope.org/docs/)
+- [source](https://github.com/artisan-roaster-scope/artisan)
+- [release history](wiki/ReleaseHistory.md)
+
+This fork is based on upstream `master` of 13 October 2026 (version 4.2.1 in development). Questions about Artisan itself belong upstream.
+
+
 License
 -------
-[![](http://www.gnu.org/graphics/agplv3-88x31.png)](https://www.gnu.org/licenses/agpl-3.0.html)
+
+This is a modified version of Artisan, distributed under the same [GNU Affero General Public License v3](LICENSE). The changes are by [AllenBW](https://github.com/AllenBW), starting 23 October 2026. `git log 9f214d02d..` lists every one.

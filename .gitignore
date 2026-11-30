@@ -81,3 +81,6 @@ Thumbs.db
 #src/translations/*.qm
 #src/help/[!_]*.py
 #doc/help_dialogs/Output_html/[!_]*.html
+
+# local only: maps public commit IDs to the pre-rewrite ones (2026-11-30)
+dev/analysis/commit-ids-before-*.md
