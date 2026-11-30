@@ -96,6 +96,8 @@ Using it with another roaster
 - **Roast level limits:** set from this roaster's logged first and second cracks. They're editable in Config → Phases.
 - **`fix-settings.ps1`:** fixes settings of the FZ94's original Artisan setup.
 
+If you try it on another machine, [open an issue](https://github.com/AllenBW/artisan-touch/issues) with what worked and what didn't.
+
 
 Upstream
 --------
@@ -106,7 +108,7 @@ Artisan Touch is a modified version of Artisan. Artisan is developed by Rafael C
 - [source](https://github.com/artisan-roaster-scope/artisan)
 - [release history](wiki/ReleaseHistory.md)
 
-Artisan Touch is based on upstream `master` of 13 October 2026 (version 4.2.1 in development). Questions about Artisan itself belong upstream.
+Artisan Touch is based on upstream `master` of 13 October 2026 (version 4.2.1 in development). Problems with Artisan Touch go to [this repository's issues](https://github.com/AllenBW/artisan-touch/issues); questions about Artisan itself belong [upstream](https://github.com/artisan-roaster-scope/artisan/discussions).
 
 
 License
