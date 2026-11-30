@@ -2,7 +2,7 @@
 
 Artisan is free for personal and commercial use.
 
-This copy is a modified version of Artisan, tailored to a Coffee-Tech FZ94 EVO roaster: <https://github.com/AllenBW/artisan>. The sections below describe Artisan itself.
+This copy is Artisan Touch, a modified version of Artisan with a touch-first roast screen: <https://github.com/AllenBW/artisan>. The sections below describe Artisan itself.
 
 ## HOME
 

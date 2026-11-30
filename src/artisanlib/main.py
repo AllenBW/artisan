@@ -25,7 +25,7 @@
 import time as libtime
 startup_time = libtime.process_time()
 
-from artisanlib import __version__, __revision__, __build__, __signature__, __release_sponsor_name__
+from artisanlib import __version__, __revision__, __build__, __signature__
 
 import os
 import sys  # @UnusedImport
@@ -209,7 +209,7 @@ from artisanlib.util import (appFrozen, uchr, decodeLocal, decodeLocalStrict, en
         deltaLabelPrefix, deltaLabelUTF8, deltaLabelBigPrefix, stringfromseconds, stringtoseconds,
         fromFtoCstrict, fromCtoFstrict, RoRfromFtoCstrict, RoRfromCtoFstrict,
         convertRoR, convertRoRstrict, convertTemp, path2url, toInt, toString, toList, toFloat,
-        toBool, toStringList, removeAll, application_name, application_viewer_name, application_organization_name, application_settings_profile,
+        toBool, toStringList, removeAll, application_name, application_viewer_name, application_display_name, application_organization_name, application_settings_profile,
         application_organization_domain, application_desktop_file_name, getDataDirectory, getDocumentsDirectory, getAppPath, getResourcePath, debugLogLevelToggle,
         debugLogLevelActive, setDebugLogLevel, createGradient, natsort, setDeviceDebugLogLevel,
         comma2dot, is_proper_temp, weight_units, weight_units_lower, volume_units, float2float, float2str,
@@ -4665,7 +4665,10 @@ class ApplicationWindow(QMainWindow):
 
     def updateWindowTitle(self) -> None:
         try:
-            appTitle = f'{(application_viewer_name.lower() if self.app.artisanviewerMode else application_name.lower())} {str(__version__)}'
+            if self.app.artisanviewerMode:
+                appTitle = f'{application_viewer_name.lower()} {str(__version__)}'
+            else: # this fork's name, and the settings profile if one is used (eg. 'Artisan Touch 4.2.1 · FZ94')
+                appTitle = f'{application_display_name} {str(__version__)}' + (f' · {application_settings_profile}' if application_settings_profile else '')
             dirtySign = '* ' if self.qmc.safesaveflag else ''
             if self.simulator is not None and self.simulatorpath:
                 # simulator running
@@ -4677,10 +4680,7 @@ class ApplicationWindow(QMainWindow):
                 # if not Simulator, Comparator, Designer, WheelGraph
                 if self.comparator is None and not self.qmc.designerflag and not self.qmc.wheelflag and self.qmc.ax is not None:
                     self.setWindowFilePath(self.curFile)
-            # no profile loaded
-            elif __release_sponsor_name__ != '': # pyright:ignore[reportUnnecessaryComparison]
-                self.setWindowTitle(f"{dirtySign}{appTitle} – {__release_sponsor_name__} ({QApplication.translate('About','Release Sponsor')})")
-                self.setWindowFilePath('')
+            # no profile loaded (this fork shows no release sponsor here: the sponsor is upstream's)
             else:
                 self.setWindowTitle(f'{dirtySign}{appTitle}')
                 self.setWindowFilePath('')

@@ -63,6 +63,8 @@ application_settings_profile: Final[str] = os.environ.get('ARTISAN_SETTINGS_PROF
 application_base_name: Final[str] = 'Artisan' # used to locate bundled resources, independent of the settings profile
 application_name: Final[str] = f'{application_base_name}-{application_settings_profile}' if application_settings_profile else application_base_name
 application_viewer_name: Final[str] = f'ArtisanViewer-{application_settings_profile}' if application_settings_profile else 'ArtisanViewer'
+# this fork's name as shown to the user (window title); the settings keep application_name
+application_display_name: Final[str] = 'Artisan Touch'
 application_organization_name: Final[str] = 'artisan-scope'
 application_organization_domain: Final[str] = 'artisan-scope.org'
 application_desktop_file_name: Final[str] = 'org.artisan_scope.artisan'
