@@ -201,8 +201,8 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
         self.guide.setStyleSheet(f'QLabel#assist_guide {{ font-size: {guide_px}px; padding: {int(mm)}px; border-radius: 8px;'
             ' border: 1px solid rgba(128,128,128,0.35); background: rgba(128,128,128,0.10); }'
             f' QLabel#assist_guide[flash="true"] {{ border: 1px solid {ATTENTION}; background: {ATTENTION}; color: white; }}')
-        # a fixed height: in roast #161 the guide grew from two lines to five and back, and the Run and preset buttons
-        # under it moved by up to 4 cm between two taps (taps then landed on the wrong button or on nothing)
+        # a fixed height: in roast #161 the guide grew from two lines to five and back, and the preset buttons under it
+        # were up to 9 mm (nearly a button's height) from where they had been at their previous tap
         font = QFont(self.guide.font())
         font.setPixelSize(guide_px)
         self.guide.setFixedHeight(GUIDE_LINES * QFontMetrics(font).lineSpacing() + 2 * int(mm) + 4)

@@ -239,7 +239,7 @@ class Driver:
             self.check(not b.isEnabled() and done.startswith(f'✓ {label}'), f'mark button confirms {label} ({done!r})')
 
         # every touch target of the panel and the row under the top row stays where it is, whatever the guide says and
-        # whether a write is pending (roast #161: the Run buttons moved by up to 4 cm between two taps)
+        # whether a write is pending (roast #161: presets up to 9 mm from their previous tap's place)
         def panel_places_check(phase: str) -> None:
             from PyQt6.QtWidgets import QPushButton as _QPushButton
             QApplication.processEvents()
