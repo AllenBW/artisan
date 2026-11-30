@@ -25,7 +25,7 @@ param(
     [switch]$Apply,
     [switch]$Program,
     [string]$ProgramDir = 'C:\Program Files\Artisan',
-    [string]$RoastDir = 'G:\My Drive\Coffee (1)\FZ94',
+    [string]$RoastDir = '',              # default: where the backup took them from, else the installed Artisan's roast folder
     [string]$BackupRoot = (Join-Path $HOME 'artisan-backups')
 )
 
@@ -36,6 +36,10 @@ if (-not $Backup) {
     $Backup = $latest.FullName
 }
 if (-not (Test-Path (Join-Path $Backup 'backup.json'))) { throw "$Backup is not a backup made by backup-original.ps1" }
+if (-not $RoastDir) { $RoastDir = (Get-Content (Join-Path $Backup 'backup.json') -Raw | ConvertFrom-Json).roast_dir }
+if (-not $RoastDir) { $RoastDir = (Get-ItemProperty 'HKCU:\Software\artisan-scope\Artisan' -ErrorAction SilentlyContinue).profilepath }
+if (-not $RoastDir) { throw 'No roast folder known for this backup: pass -RoastDir.' }
+$RoastDir = [IO.Path]::GetFullPath($RoastDir).TrimEnd('\')
 Write-Host "Backup: $Backup" -ForegroundColor Cyan
 if (-not $Apply) { Write-Host 'DRY RUN: nothing is changed. Add -Apply to restore.' -ForegroundColor Yellow }
 if (Get-Process artisan -ErrorAction SilentlyContinue) { throw 'Close Artisan first (it saves its settings on exit and would overwrite the restore).' }

@@ -13,11 +13,14 @@
 #>
 param(
     [string]$ProgramDir = 'C:\Program Files\Artisan',
-    [string]$RoastDir = 'G:\My Drive\Coffee (1)\FZ94',
+    [string]$RoastDir = '',              # default: the installed Artisan's roast folder (its profilepath setting)
     [string]$BackupRoot = (Join-Path $HOME 'artisan-backups')
 )
 
 $ErrorActionPreference = 'Stop'
+if (-not $RoastDir) { $RoastDir = (Get-ItemProperty 'HKCU:\Software\artisan-scope\Artisan' -ErrorAction SilentlyContinue).profilepath }
+if (-not $RoastDir) { throw 'The installed Artisan has no roast folder set: pass -RoastDir.' }
+$RoastDir = [IO.Path]::GetFullPath($RoastDir).TrimEnd('\') # the setting uses forward slashes and a trailing one
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $dest = Join-Path $BackupRoot "original-$stamp"
 New-Item -ItemType Directory -Force $dest | Out-Null
@@ -68,6 +71,7 @@ $summary = [ordered]@{
     created = (Get-Date).ToString('o'); computer = $env:COMPUTERNAME
     artisan_version = (Get-Item (Join-Path $ProgramDir 'artisan.exe')).VersionInfo.ProductVersion
     installed_artisan_running = [bool]$running
+    roast_dir = $RoastDir # restore-original.ps1 restores the roasts here by default
     files = $rows.Count; bytes = ($rows | Measure-Object bytes -Sum).Sum; mismatches = $mismatches
     per_area = @($sources.Keys | ForEach-Object { $a = $_; [ordered]@{ area = $a; files = @($rows | Where-Object area -eq $a).Count } })
     registry = @('Artisan.reg', 'ArtisanViewer.reg' | ForEach-Object { [ordered]@{ file = $_; bytes = (Get-Item (Join-Path $reg $_)).Length } })
