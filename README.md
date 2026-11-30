@@ -108,7 +108,7 @@ Artisan Touch is a modified version of Artisan. Artisan is developed by Rafael C
 - [source](https://github.com/artisan-roaster-scope/artisan)
 - [release history](wiki/ReleaseHistory.md)
 
-Artisan Touch is based on upstream `master` of 13 October 2026 (version 4.2.1 in development). Problems with Artisan Touch go to [this repository's issues](https://github.com/AllenBW/artisan-touch/issues); questions about Artisan itself belong [upstream](https://github.com/artisan-roaster-scope/artisan/discussions).
+Artisan Touch is based on upstream Artisan as of 13 October 2026 (commit `9f214d02d`, version 4.2.1 in development). Problems with Artisan Touch go to [this repository's issues](https://github.com/AllenBW/artisan-touch/issues); questions about Artisan itself belong [upstream](https://github.com/artisan-roaster-scope/artisan/discussions).
 
 
 License

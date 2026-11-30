@@ -1,6 +1,6 @@
 # Contributing to Artisan Touch
 
-Artisan Touch is a fork of [Artisan](https://github.com/artisan-roaster-scope/artisan). This file covers the fork. For Artisan itself (its devices, machines, translations and documentation), see [upstream's contributing guide](https://github.com/artisan-roaster-scope/artisan/blob/master/CONTRIBUTING.md) and its [discussions](https://github.com/artisan-roaster-scope/artisan/discussions).
+Artisan Touch is a fork of [Artisan](https://github.com/artisan-roaster-scope/artisan). This file covers the fork. For Artisan itself (its devices, machines, translations and documentation), see [upstream's contributing guide](https://github.com/artisan-roaster-scope/artisan/blob/HEAD/CONTRIBUTING.md) and its [discussions](https://github.com/artisan-roaster-scope/artisan/discussions).
 
 Please read the [Code of Conduct](CODE_OF_CONDUCT.md) first.
 
@@ -10,7 +10,7 @@ Report problems with Artisan Touch, and how it went on your machine, in [this re
 
 ## Pull requests
 
-1. Fork this repository and branch from `touch-and-workflow-improvements`.
+1. Fork this repository and branch from `main`.
 2. Set up the development environment with `.\dev\setup-dev.ps1` (Windows). [dev/README.md](dev/README.md) explains every script.
 3. Make the change. Keep the code style of the file you edit.
 4. Run the checks:
