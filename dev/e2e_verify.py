@@ -5,7 +5,8 @@ Cross-checks four independent records of the same session:
   interactions-*.jsonl  what the interaction log captured
   modbus-*.jsonl        every MODBUS frame on the wire
   *.alog                the roast profile Artisan saved
-plus the screen recording (session-*.json / .mkv).
+plus the screen recording (session-*.json / .mkv): it must cover the session and show Artisan (not a blank or
+locked screen).
 
 Writes e2e-report.md and e2e-report.json into the session folder; exit code 1 if any check failed.
 
@@ -413,8 +414,45 @@ def main() -> None:
         rep.check('screen recording', 'recording started before the first action', meta['start_epoch'] <= t0, f"{t0 - meta['start_epoch']:.1f} s before")
         rep.check('screen recording', 'recording covers the whole session', duration is not None and meta['start_epoch'] + duration >= t_end,
             f'{duration:.0f} s of video' if duration else 'duration unknown')
+        if video.exists():
+            check_video_content(rep, video, t0 - meta['start_epoch'], t_end - meta['start_epoch'])
 
     finish(folder, rep, stats)
+
+
+# The driver operates Artisan through Qt events, so a run on a locked screen passes every other check while the video
+# shows only the lock screen. Frames are compared small and in grey: Artisan's (dark) roast screen has almost no
+# near-black pixels, the lock screen and a black capture are almost all near-black, and the screen must change
+# between the first and last sample as the roast curve grows.
+FRAME_W, FRAME_H = 96, 54
+FRAME_SAMPLES = 8
+DARK_LEVEL = 24 # grey level below which a pixel counts as near-black
+BLANK_SHARE = 0.9 # a frame with more near-black pixels than this is blank (Artisan: under 1 %, lock screen: 99 %)
+MIN_CHANGE = 1.0 # mean grey difference first to last sample (a roast: 4-7, a still screen: under 0.1)
+
+
+def video_frame(ffmpeg: str, video: Path, offset: float) -> bytes | None:
+    out = subprocess.run([ffmpeg, '-v', 'error', '-ss', f'{max(offset, 0):.2f}', '-i', str(video), '-frames:v', '1',
+        '-vf', f'scale={FRAME_W}:{FRAME_H},format=gray', '-f', 'rawvideo', '-'], capture_output=True, check=False).stdout
+    return out if len(out) == FRAME_W * FRAME_H else None
+
+
+def check_video_content(rep: Report, video: Path, start: float, end: float) -> None:
+    ffmpeg = find_tool('ffmpeg')
+    if ffmpeg is None:
+        rep.check('screen recording', 'the recording shows Artisan', False, 'ffmpeg not found')
+        return
+    offsets = [start + (end - start) * (i + 0.5) / FRAME_SAMPLES for i in range(FRAME_SAMPLES)]
+    frames = [(t, video_frame(ffmpeg, video, t)) for t in offsets]
+    missing = [t for t, f in frames if f is None]
+    blank = [t for t, f in frames if f is not None and sum(1 for b in f if b < DARK_LEVEL) / len(f) > BLANK_SHARE]
+    rep.check('screen recording', 'the recording shows Artisan, not a blank or locked screen', not missing and not blank,
+        f'{FRAME_SAMPLES} frames sampled' if not (missing or blank) else
+        '; '.join(filter(None, [f"blank at {', '.join(f'{t:.0f} s' for t in blank)}" if blank else '',
+            f"no frame at {', '.join(f'{t:.0f} s' for t in missing)}" if missing else ''])))
+    shown = [f for _, f in frames if f is not None]
+    change = sum(abs(a - b) for a, b in zip(shown[0], shown[-1], strict=True)) / len(shown[0]) if len(shown) >= 2 else 0.0
+    rep.check('screen recording', 'the screen changes during the roast', change >= MIN_CHANGE, f'mean change {change:.2f}')
 
 
 def finish(folder: Path, rep: Report, stats: dict[str, Any]) -> None:

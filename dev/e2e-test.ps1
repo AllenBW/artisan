@@ -30,6 +30,16 @@ $repo = Split-Path -Parent $PSScriptRoot
 $py = Join-Path $Venv 'Scripts\python.exe'
 if (-not (Test-Path $py)) { throw "No virtual environment at $Venv. Run .\dev\setup-dev.ps1 first." }
 
+# the test operates Artisan through Qt events, so it runs on a locked screen too, but the recording then shows only the
+# lock screen: refuse to start while locked (the sign-in screen, LogonUI, is running), and keep the display on and the
+# session unlocked for the whole run (Windows locks after the display turns off; the test's taps don't count as input)
+if (Get-Process LogonUI -ErrorAction SilentlyContinue) {
+    throw 'The screen is locked. Unlock it before starting the test: the screen recording is part of the checks.'
+}
+Add-Type -Namespace E2E -Name Power -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint esFlags);'
+$ES_CONTINUOUS, $ES_SYSTEM_REQUIRED, $ES_DISPLAY_REQUIRED = [uint32]'0x80000000', [uint32]1, [uint32]2
+[void][E2E.Power]::SetThreadExecutionState($ES_CONTINUOUS -bor $ES_SYSTEM_REQUIRED -bor $ES_DISPLAY_REQUIRED)
+
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $run = Join-Path (Join-Path $HOME 'artisan-sessions') "e2e-$stamp"
 New-Item -ItemType Directory -Force $run | Out-Null
@@ -115,6 +125,7 @@ try {
         Env:ARTISAN_ROAST_ARCHIVE, Env:ANTHROPIC_BASE_URL, Env:ANTHROPIC_API_KEY -ErrorAction SilentlyContinue
     Stop-Process -Id $probe.Id -Force -ErrorAction SilentlyContinue
     Stop-Process -Id $fakeClaude.Id -Force -ErrorAction SilentlyContinue
+    [void][E2E.Power]::SetThreadExecutionState($ES_CONTINUOUS) # the display may turn off again
 }
 
 # 5. verification and review frames
