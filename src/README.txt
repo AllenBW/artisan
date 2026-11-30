@@ -2,7 +2,7 @@
 
 Artisan is free for personal and commercial use.
 
-This copy is Artisan Touch, a modified version of Artisan with a touch-first roast screen: <https://github.com/AllenBW/artisan>. The sections below describe Artisan itself.
+This copy is Artisan Touch, a modified version of Artisan with a touch-first roast screen: <https://github.com/AllenBW/artisan-touch>. The sections below describe Artisan itself.
 
 ## HOME
 
