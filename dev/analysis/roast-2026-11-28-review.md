@@ -4,7 +4,7 @@ Sources: the screen recording `session-20261128-214852.mkv` (frames via `dev/ses
 `interactions-20261128-214804.jsonl` and the alog. Build in use: release 85384eae5 (before the duplicate-free layout).
 
 Roast: CHARGE (auto) → DRY 4:04 → FCs 5:22 → DROP 7:22 (auto), development 2:00 (27 %), loss 14.1 %.
-Elements: Right and Center off at 4:46, Left off at 7:04. Preheat about 11 minutes (ON to START).
+Elements (from the alog): Right off at 4:50, Center at 4:52, Left at 7:08, 14 s before DROP. Preheat about 11 minutes (ON to START).
 
 ## What the recording shows
 
