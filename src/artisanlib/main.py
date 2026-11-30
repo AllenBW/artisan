@@ -28384,7 +28384,7 @@ def main() -> None:
 
     # optional MCP server for Claude (ARTISAN_MCP=1 or View > Claude Assistant), read-only towards the machine
     from artisanlib import mcp_server
-    assist = touch_controls._instance.assist if touch_controls._instance is not None else None # noqa: SLF001
+    assist = touch_controls._instance.assist if touch_controls._instance is not None else None # noqa: SLF001 # pylint: disable=protected-access
     # in-app Claude panel (own API key), the same read-only tools as the MCP server
     from artisanlib import claude_panel
     # roasts and tastings committed to a private git repository after each save (when configured)

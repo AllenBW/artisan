@@ -90,8 +90,7 @@ def taskbar_edge() -> str|None:
         class APPBARDATA(ctypes.Structure): # pylint: disable=too-few-public-methods
             _fields_ = [('cbSize', wintypes.DWORD), ('hWnd', wintypes.HWND), ('uCallbackMessage', wintypes.UINT),
                 ('uEdge', wintypes.UINT), ('rc', wintypes.RECT), ('lParam', wintypes.LPARAM)]
-        data = APPBARDATA()
-        data.cbSize = ctypes.sizeof(APPBARDATA)
+        data = APPBARDATA(cbSize=ctypes.sizeof(APPBARDATA))
         if ctypes.windll.shell32.SHAppBarMessage(5, ctypes.byref(data)): # ABM_GETTASKBARPOS
             return {0: 'left', 1: 'top', 2: 'right', 3: 'bottom'}.get(data.uEdge)
     except Exception as e: # pylint: disable=broad-except
