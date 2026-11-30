@@ -371,8 +371,12 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
 
     def mark_next(self) -> None:
         qmc = self.aw.qmc
+        # a mark made since the last refresh (CHARGE or DROP detected automatically a moment ago) locks the button
+        # now: the tap was meant for the mark the button showed, never for the one after it
+        shown = self.step_button.property('mark')
+        self.update_step_button()
         step = self.next_step()
-        if step is None or not qmc.flagstart or time.monotonic() < self.mark_lock_until:
+        if step is None or not qmc.flagstart or time.monotonic() < self.mark_lock_until or step[1] != shown:
             return
         try:
             getattr(qmc, step[3])() # Artisan's own mark function, as its mark button calls it

@@ -112,6 +112,14 @@ class SliderSection(QFrame):
         self.pending:int|None = None # target shown while -/+ taps are being collected
         self.sending:bool = False # a write was sent and is not yet confirmed
         self.problem:str = '' # last write that was not confirmed
+        # the value this panel last sent, while the roaster is on. The slider value itself follows the drive's readback
+        # (the fan and drum quantifiers move it while the drive ramps), so it is no base for -/+ and no reason to skip
+        # a tap: tapping 90 while a ramp to 120 passed 90 must still send 90
+        self.last_sent:int|None = None
+        self.last_flagon = bool(aw.qmc.flagon)
+        slider = getattr(aw, f'slider{self.n + 1}', None)
+        if slider is not None: # moved by hand: from then on the slider's value is the setpoint again
+            slider.sliderReleased.connect(self.forget_sent)
         self.commit_timer = QTimer(self)
         self.commit_timer.setSingleShot(True)
         self.commit_timer.timeout.connect(self.commit)
@@ -220,33 +228,41 @@ class SliderSection(QFrame):
     def current(self) -> int:
         return int(self.aw.eventslidervalues[self.n])
 
+    # the setpoint as this panel knows it: what it last sent, else the slider's value
+    def setpoint(self) -> int:
+        return self.last_sent if self.last_sent is not None else self.current()
+
+    def forget_sent(self) -> None:
+        self.last_sent = None
+
     def clamp(self, v:int) -> int:
         lo, hi = self.limits()
         return max(lo, min(hi, v))
 
     # -/+ : show the new target at once, send it when the taps stop
     def nudge(self, delta:int) -> None:
-        base = self.pending if self.pending is not None else self.current()
+        base = self.pending if self.pending is not None else self.setpoint()
         self.pending = self.clamp(int(round((base + delta) / self.step)) * self.step)
         self.refresh()
         self.commit_timer.start(COMMIT_DELAY_MS)
 
-    # presets are sent immediately
+    # presets are sent immediately, always: the write is idempotent, and a skipped tap could leave a ramp running
     def set_now(self, v:int) -> None:
         self.commit_timer.stop()
         self.pending = self.clamp(v)
-        self.commit()
+        self.commit(always=True)
 
-    def commit(self) -> None:
+    def commit(self, always:bool = False) -> None:
         if self.pending is None:
             return
         v, self.pending = self.pending, None
-        if v == self.current() and not self.problem:
-            self.refresh() # already set and confirmed: no second command, no second event
+        if not always and v == self.setpoint() and not self.problem:
+            self.refresh() # -/+ back to the value already sent and confirmed: no second command, no second event
             return
         try:
             self.aw.moveslider(self.n, v)
             self.aw.sliderReleased(self.n, force=True, updateLCD=True) # sends the slider's command and records the event
+            self.last_sent = v
             if self.target() is not None:
                 self.sending = True
                 self.confirm_timer.start(CONFIRM_TIMEOUT_MS)
@@ -306,7 +322,10 @@ class SliderSection(QFrame):
                 style.polish(w)
 
     def refresh(self) -> None:
-        shown = self.pending if self.pending is not None else self.current()
+        if bool(self.aw.qmc.flagon) != self.last_flagon: # a new session starts from the slider's value
+            self.last_flagon = bool(self.aw.qmc.flagon)
+            self.last_sent = None
+        shown = self.pending if self.pending is not None else self.setpoint()
         self.value.setText(f'{shown}' + (' …' if self.pending is not None else ''))
         if self.problem:
             text = self.problem

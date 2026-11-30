@@ -653,6 +653,12 @@ class Driver:
             ('right element off', once(lambda: self.tap(self.panel('assist_element_R'), 'element R'))),
             ('after DRY', wait(1)), # a person looks at the screen before the next action
             ('panel fan 120', once(lambda: self.panel_taps(['touch_fan_preset_120'], 'fan slider', 120, [(23, 8193, 1200)]))),
+            # the fan quantifier moves the slider to the drive's readback while it ramps; a preset tap on the value it
+            # passes through is still sent (it was skipped before: the drive went on to 120)
+            ('readback moves fan', once(lambda: aw.moveslider(0, 80))),
+            ('panel fan 80 mid-ramp', once(lambda: self.panel_taps(['touch_fan_preset_80'], 'fan slider', 80, [(23, 8193, 800)]))),
+            ('fan 80 settle', wait(1.5)),
+            ('panel fan 120 again', once(lambda: self.panel_taps(['touch_fan_preset_120'], 'fan slider', 120, [(23, 8193, 1200)]))),
             ('heat 190', once(lambda: self.drag(aw.slider4, 'heat slider', 190, touch=False))),
             ('panel drum 25', once(lambda: self.panel_taps(['touch_drum_preset_25'], 'drum slider', 25, [(22, 8193, 250)]))),
             ('drum 25 outcome', wait(1.5)),
