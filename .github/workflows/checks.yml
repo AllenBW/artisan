@@ -1,0 +1,78 @@
+# The checks for every push and pull request to main: ruff, pylint, mypy and codespell on Linux, pytest on macOS
+# (Linux runners lack the Qt libraries the tests need).
+#
+# Only GitHub's own actions (checkout, setup-python) are used, pinned to a full commit, and the token can only read.
+# Each tool comes from PyPI at the version in src/requirements-dev.txt; nothing else is downloaded or published.
+# The end-to-end test (dev/e2e-test.ps1) needs Windows and a screen, so it runs locally, not here.
+
+name: Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: ruff, pylint, mypy, codespell
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+          cache: pip
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r src/requirements-dev.txt
+          pip install -r src/requirements.txt
+      - name: ruff
+        working-directory: src
+        run: ruff check .
+      - name: pylint
+        run: |
+          pylint --disable=C,R,E0401,E0611 --extension-pkg-allow-list=PyQt6 --load-plugins=pylint.extensions.no_self_use,pylint.extensions.private_import src/plus
+          pylint --disable=C,R,E0401,E0611 --extension-pkg-allow-list=PyQt6 --load-plugins=pylint.extensions.no_self_use,pylint.extensions.private_import src/artisanlib
+      - name: mypy
+        working-directory: src
+        run: mypy
+      - name: codespell
+        run: >
+          codespell
+          --skip "./.git,src/*.ts,src/coverage,src/build,src/dist*,src/htmlcov,src/*.spec,src/*.toml,src/includes/*.svg"
+          --ignore-words-list "Abd,ser,alog,nd,iterm,dout,te,commandi,exitt,currenty,exaust,controle,coment,outweight,everytime,sade,weightIn,weightin"
+          src
+
+  pytest:
+    name: pytest
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+          cache: pip
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r src/requirements-dev.txt
+          pip install -r src/requirements.txt
+      - name: pytest
+        working-directory: src
+        run: pytest
