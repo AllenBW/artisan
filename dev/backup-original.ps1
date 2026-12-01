@@ -20,7 +20,10 @@ param(
 $ErrorActionPreference = 'Stop'
 if (-not $RoastDir) { $RoastDir = (Get-ItemProperty 'HKCU:\Software\artisan-scope\Artisan' -ErrorAction SilentlyContinue).profilepath }
 if (-not $RoastDir) { throw 'The installed Artisan has no roast folder set: pass -RoastDir.' }
-$RoastDir = [IO.Path]::GetFullPath($RoastDir).TrimEnd('\') # the setting uses forward slashes and a trailing one
+# an absolute path with backslashes (the setting uses forward slashes and a trailing one), relative to PowerShell's
+# current folder; a drive root keeps its backslash
+$RoastDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($RoastDir).Replace('/', '\')
+if ($RoastDir.Length -gt 3) { $RoastDir = $RoastDir.TrimEnd('\') }
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $dest = Join-Path $BackupRoot "original-$stamp"
 New-Item -ItemType Directory -Force $dest | Out-Null

@@ -6,13 +6,13 @@ body:
   - type: markdown
     attributes:
       # yamllint disable rule:line-length
-      value: "
+      value: |
         Thanks for reporting this. If the problem is in Artisan itself and happens with the official Artisan too,
         please report it upstream instead: https://github.com/artisan-roaster-scope/artisan/discussions
 
         A roast profile (`*.alog`) and your settings (Help → Save Settings, `*.aset`) help a lot. Add `.txt` to their
         names and drag them into the description. Screenshots can be added as they are. Please remove anything private
-        (API keys are never in the settings file; the Claude panel keeps its key in the Windows Credential Manager)."
+        (API keys are never in the settings file; the Claude panel keeps its key in the Windows Credential Manager).
       # yamllint enable rule:line-length
 
   - type: textarea

@@ -131,7 +131,7 @@ if (-not $SkipTests) {
         if ($run -eq 'faults') { $e2eArgs += '-Faults' }
         & powershell @e2eArgs
         if ($LASTEXITCODE -ne 0) {
-            Write-Host "E2E failed: release $short NOT installed; the current release is unchanged. See the report above." -ForegroundColor Red
+            Write-Host "E2E ($run) failed: release $short NOT installed; the current release is unchanged. See the messages above (and the e2e-report.md they name, if the test got that far)." -ForegroundColor Red
             exit 1
         }
     }

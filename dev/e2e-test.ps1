@@ -31,14 +31,29 @@ $py = Join-Path $Venv 'Scripts\python.exe'
 if (-not (Test-Path $py)) { throw "No virtual environment at $Venv. Run .\dev\setup-dev.ps1 first." }
 
 # the test operates Artisan through Qt events, so it runs on a locked screen too, but the recording then shows only the
-# lock screen: refuse to start while locked (the sign-in screen, LogonUI, is running), and keep the display on and the
-# session unlocked for the whole run (Windows locks after the display turns off; the test's taps don't count as input)
-if (Get-Process LogonUI -ErrorAction SilentlyContinue) {
-    throw 'The screen is locked. Unlock it before starting the test: the screen recording is part of the checks.'
+# lock screen: refuse to start unless the user's desktop is the one receiving input. (A running LogonUI process is no
+# sign of a lock: it can stay running after unlocking.) If this ever misses a lock, the video check in e2e_verify.py
+# still fails the run.
+Add-Type -Namespace E2E -Name Desktop -UsingNamespace System.Text -MemberDefinition @'
+[DllImport("user32.dll", SetLastError = true)] static extern IntPtr OpenInputDesktop(uint dwFlags, bool fInherit, uint dwDesiredAccess);
+[DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool GetUserObjectInformation(IntPtr hObj, int nIndex, StringBuilder pvInfo, int nLength, out int lpnLengthNeeded);
+[DllImport("user32.dll")] static extern bool CloseDesktop(IntPtr hDesktop);
+// the desktop receiving input: "Default" while the user's desktop is shown; "Winlogon" (or none we may open) while
+// the screen is locked or a secure prompt is up
+public static string InputDesktop() {
+    IntPtr h = OpenInputDesktop(0, false, 0x0001); // DESKTOP_READOBJECTS
+    if (h == IntPtr.Zero) return null;
+    try {
+        StringBuilder name = new StringBuilder(256);
+        int needed;
+        return GetUserObjectInformation(h, 2, name, name.Capacity * 2, out needed) ? name.ToString() : null; // UOI_NAME
+    } finally { CloseDesktop(h); }
 }
-Add-Type -Namespace E2E -Name Power -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint esFlags);'
-$ES_CONTINUOUS, $ES_SYSTEM_REQUIRED, $ES_DISPLAY_REQUIRED = [uint32]'0x80000000', [uint32]1, [uint32]2
-[void][E2E.Power]::SetThreadExecutionState($ES_CONTINUOUS -bor $ES_SYSTEM_REQUIRED -bor $ES_DISPLAY_REQUIRED)
+'@
+$inputDesktop = [E2E.Desktop]::InputDesktop()
+if ($inputDesktop -ne 'Default') {
+    throw "The screen is locked or a sign-in prompt is up (input desktop: $(if ($inputDesktop) { $inputDesktop } else { 'not accessible' })). Unlock it before starting the test: the screen recording is part of the checks."
+}
 
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $run = Join-Path (Join-Path $HOME 'artisan-sessions') "e2e-$stamp"
@@ -111,6 +126,12 @@ $probeOut = Join-Path $run 'mcp-probe.json'
 $probeCmd = "Start-Sleep 75; & '$py' '$(Join-Path $repo 'dev\mcp_probe.py')' --url 'http://127.0.0.1:$mcpPort/mcp' --note 'probe note from e2e' --tasting 'probe tasting from e2e' --out '$probeOut'"
 $probe = Start-Process powershell -ArgumentList '-NoProfile', '-Command', $probeCmd -PassThru -WindowStyle Hidden
 $env:ARTISAN_SESSION_DIR = $run
+# keep the display on for the run, so Windows doesn't turn it off and lock (the test's taps don't count as input);
+# set right before the try, so the finally always resets it. A screen saver set to lock still can: the video check
+# catches that.
+Add-Type -Namespace E2E -Name Power -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint esFlags);'
+$ES_CONTINUOUS, $ES_SYSTEM_REQUIRED, $ES_DISPLAY_REQUIRED = [uint32]'0x80000000', [uint32]1, [uint32]2
+[void][E2E.Power]::SetThreadExecutionState($ES_CONTINUOUS -bor $ES_SYSTEM_REQUIRED -bor $ES_DISPLAY_REQUIRED)
 try {
     $driverArgs = @((Join-Path $repo 'dev\e2e_driver.py'), '--speed', $Speed, '--port', $Port)
     if ($Maximize) { $driverArgs += '--maximize' }

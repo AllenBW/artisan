@@ -36,10 +36,12 @@ if (-not $Backup) {
     $Backup = $latest.FullName
 }
 if (-not (Test-Path (Join-Path $Backup 'backup.json'))) { throw "$Backup is not a backup made by backup-original.ps1" }
-if (-not $RoastDir) { $RoastDir = (Get-Content (Join-Path $Backup 'backup.json') -Raw | ConvertFrom-Json).roast_dir }
+if (-not $RoastDir) { $RoastDir = (Get-Content (Join-Path $Backup 'backup.json') -Raw -Encoding UTF8 | ConvertFrom-Json).roast_dir }
 if (-not $RoastDir) { $RoastDir = (Get-ItemProperty 'HKCU:\Software\artisan-scope\Artisan' -ErrorAction SilentlyContinue).profilepath }
 if (-not $RoastDir) { throw 'No roast folder known for this backup: pass -RoastDir.' }
-$RoastDir = [IO.Path]::GetFullPath($RoastDir).TrimEnd('\')
+# an absolute path with backslashes, relative to PowerShell's current folder; a drive root keeps its backslash
+$RoastDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($RoastDir).Replace('/', '\')
+if ($RoastDir.Length -gt 3) { $RoastDir = $RoastDir.TrimEnd('\') }
 Write-Host "Backup: $Backup" -ForegroundColor Cyan
 if (-not $Apply) { Write-Host 'DRY RUN: nothing is changed. Add -Apply to restore.' -ForegroundColor Yellow }
 if (Get-Process artisan -ErrorAction SilentlyContinue) { throw 'Close Artisan first (it saves its settings on exit and would overwrite the restore).' }
