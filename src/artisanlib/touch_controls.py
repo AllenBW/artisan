@@ -82,19 +82,18 @@ def px_per_mm(widget:QWidget) -> float:
 
 # the screen edge the Windows taskbar is on ('bottom', 'top', 'left', 'right'), None if unknown
 def taskbar_edge() -> str|None:
-    if sys.platform != 'win32':
-        return None
-    try:
-        import ctypes
-        from ctypes import wintypes
-        class APPBARDATA(ctypes.Structure): # pylint: disable=too-few-public-methods
-            _fields_ = [('cbSize', wintypes.DWORD), ('hWnd', wintypes.HWND), ('uCallbackMessage', wintypes.UINT),
-                ('uEdge', wintypes.UINT), ('rc', wintypes.RECT), ('lParam', wintypes.LPARAM)]
-        data = APPBARDATA(cbSize=ctypes.sizeof(APPBARDATA))
-        if ctypes.windll.shell32.SHAppBarMessage(5, ctypes.byref(data)): # ABM_GETTASKBARPOS
-            return {0: 'left', 1: 'top', 2: 'right', 3: 'bottom'}.get(data.uEdge)
-    except Exception as e: # pylint: disable=broad-except
-        _log.debug(e)
+    if sys.platform == 'win32': # as a block, so type checkers on other platforms skip it rather than flag it unreachable
+        try:
+            import ctypes
+            from ctypes import wintypes
+            class APPBARDATA(ctypes.Structure): # pylint: disable=too-few-public-methods
+                _fields_ = [('cbSize', wintypes.DWORD), ('hWnd', wintypes.HWND), ('uCallbackMessage', wintypes.UINT),
+                    ('uEdge', wintypes.UINT), ('rc', wintypes.RECT), ('lParam', wintypes.LPARAM)]
+            data = APPBARDATA(cbSize=ctypes.sizeof(APPBARDATA))
+            if ctypes.windll.shell32.SHAppBarMessage(5, ctypes.byref(data)): # ABM_GETTASKBARPOS
+                return {0: 'left', 1: 'top', 2: 'right', 3: 'bottom'}.get(data.uEdge)
+        except Exception as e: # pylint: disable=broad-except
+            _log.debug(e)
     return None
 
 
