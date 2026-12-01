@@ -15,6 +15,7 @@ Windows setup and workflow-analysis tools for this fork.
 | `setup-roast-archive.ps1` | Creates the private roast archive: a git repository (default `~\roast-archive`; a re-run keeps the archive already set up) holding every roast and the tasting log, pushed to a private GitHub repository. It also points the dev and roaster builds at it. |
 | `fix-settings.ps1` | Fixes the settings the original install had wrong: quantifier maximums to match the sliders (fan 120, drum 50), 2 s sampling, and Modbus read retries 1; in the dev profile it also keeps the sliders visible in every state. It defaults to the `Artisan` and `Artisan-Dev` profiles; pass `-Profiles Artisan-FZ94` for the roaster build. |
 | `mcp_probe.py` | Checks the Claude MCP server: lists its tools, shows the live state and calls the read tools; `--note` and `--tasting` also try the write tools. |
+| `mypy_baseline.py` | Runs mypy (for Linux, as CI does) and fails only on errors not in `mypy-baseline.txt`: upstream Artisan isn't mypy-clean, so this is how new errors in our code show. `--update` rewrites the baseline after an upstream merge. |
 | `fake_claude_api.py` | A stand-in for the Claude API, used by the E2E test of the Claude panel (no key, no cost). |
 | `session_frames.py` | Turns a recording into contact sheets, plus frames at every tap, mark or slider move. Events come from the interaction log and/or the roast's `.alog` file, so it works with the installed 3.1.0 too. |
 

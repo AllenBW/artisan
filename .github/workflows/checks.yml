@@ -46,9 +46,8 @@ jobs:
         run: |
           pylint --disable=C,R,E0401,E0611 --extension-pkg-allow-list=PyQt6 --load-plugins=pylint.extensions.no_self_use,pylint.extensions.private_import src/plus
           pylint --disable=C,R,E0401,E0611 --extension-pkg-allow-list=PyQt6 --load-plugins=pylint.extensions.no_self_use,pylint.extensions.private_import src/artisanlib
-      - name: mypy
-        working-directory: src
-        run: mypy
+      - name: mypy (new errors only; upstream's known ones are in dev/mypy-baseline.txt)
+        run: python dev/mypy_baseline.py
       - name: codespell
         run: >
           codespell

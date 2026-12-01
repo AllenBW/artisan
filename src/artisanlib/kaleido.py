@@ -25,6 +25,7 @@
 # AUTHOR
 # Marko Luther, 2023
 
+__lazy_modules__ = { 'asyncio', 'websockets', 'pymodbus.transport.serialtransport' }
 
 import asyncio
 import websockets
@@ -213,7 +214,7 @@ class KaleidoPort:
         if len(message)>2 and message.startswith('{') and message.endswith('}'):
             elems = message[1:-1].split(',')
             try:
-                sid:int = int(round(float(elems[0])))
+                sid:int = round(float(elems[0]))
                 await self.set_state('sid',str(sid),False)
                 single_res:bool = len(elems[1:]) == 1 # true if the response contains only one var/value pair
                 for el in elems[1:]:
@@ -530,7 +531,7 @@ class KaleidoPort:
             try:
                 # we try to convert to integer or float with one decimal packaged within a string if possible
                 # (we default to float)
-                if self.floatVar(tag):
+                if not self.floatVar(tag):
                     # integers expected, we remove decimals
                     value_encoded = f'{float(value):.0f}'
                 else:

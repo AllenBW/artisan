@@ -878,7 +878,7 @@ class RoastSetupDialog(QDialog):
             item = self.backgrounds.currentItem()
             path = str(item.data(Qt.ItemDataRole.UserRole)) if item is not None else ''
             if path:
-                self.aw.loadbackgroundRedraw(path, True)
+                self.aw.loadbackgroundRedraw(path, True, True) # chosen explicitly: shown even if backgrounds are hidden on loading a profile
             elif item is not None:
                 self.aw.deleteBackground()
                 qmc.redraw(recomputeAllDeltas=False)

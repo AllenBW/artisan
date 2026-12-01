@@ -19,7 +19,7 @@ It was built for, and is used with, a Coffee-Tech FZ94 EVO, run from a Windows t
 
 *Late in development, during a simulated roast. Along the top: the heating elements, the next roast mark as one large button, and the roast level (City) with its countdown. Right: the guide, with the drop window against the background roast, and the fan and drum controls.*
 
-> **Not an Artisan release.** There are no builds yet: you run it from source, and it's only tested on Windows. For Artisan itself, use the [official downloads](https://artisan-scope.org/download/).
+> **Not an Artisan release.** There are no builds yet: you run it from source, and it's only tested on Windows. For Artisan itself, use the [official downloads](https://artisan.tools/download/).
 
 
 What it adds
@@ -105,15 +105,15 @@ Upstream
 --------
 
 Artisan Touch is a modified version of Artisan. Artisan is developed by Rafael Cobo, Marko Luther and Dave Baxter, with many contributors.
-- [artisan-scope.org](https://artisan-scope.org)
-- [documentation](https://artisan-scope.org/docs/)
+- [artisan.tools](https://artisan.tools)
+- [documentation](https://docs.artisan.tools/)
 - [source](https://github.com/artisan-roaster-scope/artisan)
 - [release history](wiki/ReleaseHistory.md)
 
-Artisan Touch is based on upstream Artisan as of 13 October 2026 (commit `9f214d02d`, version 4.2.1 in development). Problems with Artisan Touch go to [this repository's issues](https://github.com/AllenBW/artisan-touch/issues); questions about Artisan itself belong [upstream](https://github.com/artisan-roaster-scope/artisan/discussions).
+Artisan Touch is based on Artisan 5.0.1 (upstream as of 30 November 2026, commit `773747b6d`), merged in from upstream as it moves on. Problems with Artisan Touch go to [this repository's issues](https://github.com/AllenBW/artisan-touch/issues); questions about Artisan itself belong [upstream](https://github.com/artisan-roaster-scope/artisan/discussions).
 
 
 License
 -------
 
-Distributed under the same [GNU Affero General Public License v3](LICENSE) as Artisan. The changes are by [AllenBW](https://github.com/AllenBW), starting 23 October 2026. `git log 9f214d02d..` lists every one.
+Distributed under the same [GNU Affero General Public License v3](LICENSE) as Artisan. The changes are by [AllenBW](https://github.com/AllenBW), starting 23 October 2026. `git log --first-parent 9f214d02d..` lists every one (upstream merges show as one entry each).
