@@ -21,7 +21,8 @@ param(
     [switch]$Maximize,                   # maximize the window, as used at the roaster
     [switch]$Faults,                     # inject faults: BT replies dropped in bursts, the drum 25 command rejected, every 4th fan command unanswered once
     [string]$Venv = (Join-Path $env:LOCALAPPDATA 'artisan-dev\.venv'),
-    [string]$SourceProfile = ''          # settings to test with (eg. Artisan-FZ94 from update.ps1); default Artisan-Dev, else Artisan
+    [string]$SourceProfile = '',         # settings to test with (eg. Artisan-FZ94 from update.ps1); default Artisan-Dev, else Artisan
+    [switch]$AllowLocked                 # run on a locked screen: every check but the two video checks still holds (update.ps1 never passes it)
 )
 
 $ErrorActionPreference = 'Stop'
@@ -31,28 +32,25 @@ $py = Join-Path $Venv 'Scripts\python.exe'
 if (-not (Test-Path $py)) { throw "No virtual environment at $Venv. Run .\dev\setup-dev.ps1 first." }
 
 # the test operates Artisan through Qt events, so it runs on a locked screen too, but the recording then shows only the
-# lock screen: refuse to start unless the user's desktop is the one receiving input. (A running LogonUI process is no
-# sign of a lock: it can stay running after unlocking.) If this ever misses a lock, the video check in e2e_verify.py
-# still fails the run.
-Add-Type -Namespace E2E -Name Desktop -UsingNamespace System.Text -MemberDefinition @'
-[DllImport("user32.dll", SetLastError = true)] static extern IntPtr OpenInputDesktop(uint dwFlags, bool fInherit, uint dwDesiredAccess);
-[DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool GetUserObjectInformation(IntPtr hObj, int nIndex, StringBuilder pvInfo, int nLength, out int lpnLengthNeeded);
-[DllImport("user32.dll")] static extern bool CloseDesktop(IntPtr hDesktop);
-// the desktop receiving input: "Default" while the user's desktop is shown; "Winlogon" (or none we may open) while
-// the screen is locked or a secure prompt is up
-public static string InputDesktop() {
-    IntPtr h = OpenInputDesktop(0, false, 0x0001); // DESKTOP_READOBJECTS
-    if (h == IntPtr.Zero) return null;
-    try {
-        StringBuilder name = new StringBuilder(256);
-        int needed;
-        return GetUserObjectInformation(h, 2, name, name.Capacity * 2, out needed) ? name.ToString() : null; // UOI_NAME
-    } finally { CloseDesktop(h); }
+# lock screen: refuse to start while Windows reports the session locked. (Neither a running LogonUI process nor the
+# input desktop tells: on this PC LogonUI keeps running after unlocking, and the Windows Hello lock screen is shown on
+# the "Default" desktop.) If the state can't be read, the test runs: the video check in e2e_verify.py still fails a
+# run recorded on a locked screen.
+Add-Type -Namespace E2E -Name Session -MemberDefinition @'
+[DllImport("wtsapi32.dll", SetLastError = true)] static extern bool WTSQuerySessionInformationW(IntPtr hServer, int sessionId, int wtsInfoClass, out IntPtr ppBuffer, out int pBytesReturned);
+[DllImport("wtsapi32.dll")] static extern void WTSFreeMemory(IntPtr pMemory);
+// this session's WTSSessionInfoEx (25): WTSINFOEXW { DWORD Level; union, 8-byte aligned { WTSINFOEX_LEVEL1_W {
+// ULONG SessionId; WTS_CONNECTSTATE_CLASS SessionState; LONG SessionFlags; ... } } }, so SessionFlags is at offset 16:
+// 0 = WTS_SESSIONSTATE_LOCK, 1 = WTS_SESSIONSTATE_UNLOCK; -1 when unknown or the query failed
+public static int LockState() {
+    IntPtr buffer; int bytes;
+    if (!WTSQuerySessionInformationW(IntPtr.Zero, -1, 25, out buffer, out bytes)) return -1;
+    try { return Marshal.ReadInt32(buffer) == 1 ? Marshal.ReadInt32(buffer, 16) : -1; } finally { WTSFreeMemory(buffer); }
 }
 '@
-$inputDesktop = [E2E.Desktop]::InputDesktop()
-if ($inputDesktop -ne 'Default') {
-    throw "The screen is locked or a sign-in prompt is up (input desktop: $(if ($inputDesktop) { $inputDesktop } else { 'not accessible' })). Unlock it before starting the test: the screen recording is part of the checks."
+if ([E2E.Session]::LockState() -eq 0) {
+    if ($AllowLocked) { Write-Warning 'The screen is locked: the two screen recording content checks will fail; all others hold.' }
+    else { throw 'The screen is locked. Unlock it before starting the test: the screen recording is part of the checks.' }
 }
 
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'

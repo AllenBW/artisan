@@ -639,6 +639,11 @@ class modbusport:
                 problem = f"exception response {getattr(res, 'exception_code', '?')}"
             elif getattr(res, 'address', register) != register or list(getattr(res, 'registers', None) or [value])[:1] != [value]:
                 problem = 'unexpected echo'
+        except asyncio.CancelledError:
+            # the connection was closed (OFF, or after an error) while the write was waiting for its reply: pymodbus 3.16
+            # passes the cancellation on instead of turning it into an exception, so report it here and let it go on
+            self.notify_write(device_id, register, value, False, 'cancelled: the connection was closed')
+            raise
         except Exception as e: # pylint: disable=broad-except
             problem = str(e) or type(e).__name__
         self.notify_write(device_id, register, value, not problem, problem)

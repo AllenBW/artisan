@@ -7,7 +7,7 @@
        The drive readbacks are in slider units (fan 0-120, drum 0-50), but quantifiermax was the default 100,
        so quantified events were logged as fan x1.2 and drum x0.5, and the sliders were moved to those wrong values.
     2. Sampling interval (dev profile only): 2 s, as the installed Artisan 3.1.0 samples by default
-       (Artisan 4.2.1 defaults to 1 s).
+       (Artisan 4.2 and 5.0 default to 1 s).
     3. MODBUS serial read retries 1 (all given profiles), so one lost frame does not lose a reading.
     4. Sliders visible in every state (dev profile only). The touch panel hides them again on its first start.
     The script is idempotent: running it again changes nothing that is already set.

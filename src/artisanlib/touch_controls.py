@@ -35,7 +35,7 @@ from typing import override, Final, Any, TYPE_CHECKING
 from PyQt6.QtCore import Qt, QObject, QEvent, QTimer, QSettings, pyqtSignal
 from PyQt6.QtGui import QAction
 from PyQt6.QtWidgets import (QApplication, QWidget, QFrame, QLabel, QPushButton, QVBoxLayout, QHBoxLayout, QGridLayout,
-    QBoxLayout, QSizePolicy, QMessageBox, QScrollArea)
+    QBoxLayout, QSizePolicy, QMessageBox, QScrollArea, QToolButton)
 
 from artisanlib.roast_assist import RoastAssist
 
@@ -432,6 +432,7 @@ class TouchControls(QObject): # pyright: ignore[reportGeneralTypeIssues]
         self.was_roasting = False
         aw.installEventFilter(self)
         self.update_bottom_margin()
+        self.hold_dashboard()
 
         if preset_version < PRESET_VERSION:
             QTimer.singleShot(1500, self.offer_display_preset)
@@ -507,6 +508,33 @@ class TouchControls(QObject): # pyright: ignore[reportGeneralTypeIssues]
             # under the live ones and the RoR curve (roast #161); its temperature curves and marks are kept
             aw.qmc.backgroundeventsflag = False
 
+    # Artisan 5 shows its dashboard in place of the graph by itself: at start without a last profile, after every
+    # RESET, at ON with KeepON. At the roaster that hid the graph and the background roast chosen in the roast setup
+    # until START. While the panel is shown, the dashboard comes up only when asked for: the toolbar's Dashboard
+    # button, Shift+Space or ESC (they toggle it), or an Artisan command
+    def hold_dashboard(self) -> None:
+        dashboard = getattr(self.aw, 'dashboard', None)
+        if dashboard is None:
+            return
+        show, toggle = dashboard.show_dashboard, dashboard.toggle_dashboard
+        asked = [False]
+
+        def toggle_when_asked() -> None:
+            asked[0] = True
+            try:
+                toggle()
+            finally:
+                asked[0] = False
+
+        def show_when_asked() -> None:
+            if asked[0] or self.panel.isHidden():
+                show()
+
+        # the toolbar, the keys and toggle_dashboard() itself call these through the instance, so they pass by here;
+        # the Artisan command's signal is bound to the original show and is not held
+        setattr(dashboard, 'toggle_dashboard', toggle_when_asked) # noqa: B010
+        setattr(dashboard, 'show_dashboard', show_when_asked) # noqa: B010
+
     # the readings of the channels the panel shows itself (the fan and drum drives' actual speed) are left out of the
     # readings row while the panel is shown: the same number three times over is noise while roasting
     def hide_duplicate_readings(self) -> None:
@@ -534,12 +562,21 @@ class TouchControls(QObject): # pyright: ignore[reportGeneralTypeIssues]
 
     # the plot toolbar left of the element buttons would otherwise take up spare width in the top row and give it back
     # when the phase LCDs appear at START, moving the element buttons; it is rebuilt on some UI changes, so checked again
+    # Since Artisan 5 (its Dashboard button and Lines button), the toolbar also shows its overflow button once the
+    # coordinates text at its end changes, and keeps it, although every button fits: a 12 px button laid over the
+    # right edge of Zoom and Lines, in the way of a tap on them. Capped at 0x0 it takes no room and no tap; the
+    # toolbar gets the width all its buttons need, so nothing goes to the overflow menu.
     def keep_toolbar_compact(self) -> None:
         ntb = getattr(self.aw, 'ntb', None)
-        if ntb is not None and ntb.sizePolicy().horizontalPolicy() != QSizePolicy.Policy.Maximum:
+        if ntb is None:
+            return
+        if ntb.sizePolicy().horizontalPolicy() != QSizePolicy.Policy.Maximum:
             policy = ntb.sizePolicy()
             policy.setHorizontalPolicy(QSizePolicy.Policy.Maximum)
             ntb.setSizePolicy(policy)
+        ext = ntb.findChild(QToolButton, 'qt_toolbar_ext_button')
+        if ext is not None and ext.maximumWidth() != 0:
+            ext.setMaximumSize(0, 0)
 
     # while the roaster is on, Back, Forward, Pan and Zoom in the plot toolbar take no taps: in roast #161 a tap on Pan
     # before the roast left the graph in pan mode for the whole roast (a touch on the graph then moved it). They are
