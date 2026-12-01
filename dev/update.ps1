@@ -103,8 +103,24 @@ $uv = (Get-Command uv -ErrorAction SilentlyContinue).Source
 if (-not $uv) { throw 'uv not found: run .\dev\setup-dev.ps1 first.' }
 if (-not (Test-Path $py)) { & $uv venv $venv --python 3.14 --quiet; if ($LASTEXITCODE -ne 0) { throw 'uv venv failed.' } }
 Write-Host 'Installing requirements ...' -ForegroundColor Cyan
-& $uv pip install --quiet --compile-bytecode --python $py -r (Join-Path $dir 'src\requirements.txt')
-if ($LASTEXITCODE -ne 0) { throw 'Installing the requirements failed: the current release is unchanged.' }
+$requirements = Join-Path $dir 'src\requirements.txt'
+$lock = Join-Path $dir 'dev\requirements-lock.txt'
+if (Test-Path $lock) {
+    # the lock names every package, the indirect ones too, at an exact version with its hashes: nothing else and
+    # nothing altered gets onto the roaster PC (src\requirements.txt pins only the direct ones)
+    & $uv pip install --quiet --compile-bytecode --require-hashes --python $py -r $lock
+    if ($LASTEXITCODE -ne 0) { throw 'Installing the locked requirements failed (a version or a hash did not match): the current release is unchanged.' }
+    # and the lock must be what src\requirements.txt asks for
+    $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue' # uv reports on stderr
+    $drift = (& $uv pip install --dry-run --python $py -r $requirements 2>&1 | Out-String)
+    $ErrorActionPreference = $eap
+    if ($drift -notmatch 'Would make no changes') {
+        throw "dev\requirements-lock.txt does not match src\requirements.txt: the current release is unchanged. Regenerate it (dev\README.md, 'Updating the roaster build') and commit.`n$drift"
+    }
+} else { # a release from before the lock existed (a rollback target, an old commit)
+    & $uv pip install --quiet --compile-bytecode --python $py -r $requirements
+    if ($LASTEXITCODE -ne 0) { throw 'Installing the requirements failed: the current release is unchanged.' }
+}
 
 # 3. the production settings profile (first update only)
 $profileKey = "HKCU:\Software\artisan-scope\Artisan-$SettingsProfile"

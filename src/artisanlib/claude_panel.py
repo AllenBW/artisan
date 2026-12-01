@@ -29,12 +29,13 @@ import logging
 import threading
 from typing import Final, Any, TYPE_CHECKING, cast, override
 
-from PyQt6.QtCore import Qt, QObject, QSettings, pyqtSignal
+from PyQt6.QtCore import Qt, QObject, QSettings, QUrl, pyqtSignal
 from PyQt6.QtGui import QAction, QCloseEvent
 from PyQt6.QtWidgets import (QApplication, QDialog, QLabel, QPushButton, QVBoxLayout, QHBoxLayout, QGridLayout,
     QLineEdit, QTextBrowser, QWidget)
 
 from artisanlib.roast_tools import RoastTools, INSTRUCTIONS, DESCRIPTIONS
+from artisanlib.util import application_settings_profile
 
 if TYPE_CHECKING:
     from artisanlib.main import ApplicationWindow # pylint: disable=unused-import
@@ -47,6 +48,10 @@ MAX_TOKENS: Final[int] = 16000
 FALLBACK_BETA: Final[str] = 'server-side-fallback-2026-07-01' # for fallbacks='default'
 KEYRING_SERVICE: Final[str] = 'artisan-claude'
 KEYRING_USER: Final[str] = 'anthropic-api-key'
+# the only place the key is sent to. The SDK would take another address from the environment (ANTHROPIC_BASE_URL),
+# and a stray variable would then send the stored key there; only the end-to-end test's profile, which has a test
+# key and a stand-in for the API, may set one
+API_URL: Final[str] = 'https://api.anthropic.com'
 
 SYSTEM: Final[str] = INSTRUCTIONS + """
 
@@ -79,6 +84,18 @@ def load_key() -> tuple[str, str]:
     except Exception as e: # pylint: disable=broad-except
         _log.debug(e)
     return '', ''
+
+
+def key_source() -> str:
+    """Where the API key comes from, '' if there is none. The GUI only ever asks this: the key itself is loaded on
+    the worker thread, so it is never a local of a GUI function (Artisan's error handler logs those on a crash)."""
+    return load_key()[1]
+
+
+def api_url() -> str:
+    if application_settings_profile == 'E2E':
+        return os.environ.get('ANTHROPIC_BASE_URL', '').strip() or API_URL
+    return API_URL
 
 
 def preload_sdk() -> None:
@@ -205,11 +222,11 @@ class ClaudeChat:
         boundary = len(types) - 1 - types[::-1].index('fallback')
         return [b for i, b in enumerate(content) if i >= boundary or types[i] not in {'thinking', 'redacted_thinking', 'tool_use'}]
 
-    def send(self, text:str, effort:str, api_key:str) -> None:
+    def send(self, text:str, effort:str) -> None:
         self.busy = True
-        threading.Thread(target=self.run, args=(text, effort, api_key), daemon=True, name='claude-panel').start()
+        threading.Thread(target=self.run, args=(text, effort), daemon=True, name='claude-panel').start()
 
-    def run(self, text:str, effort:str, api_key:str) -> None:
+    def run(self, text:str, effort:str) -> None:
         start = len(self.messages)
         try:
             import anthropic # pylint: disable=import-error
@@ -220,7 +237,7 @@ class ClaudeChat:
             return
         self.messages.append({'role': 'user', 'content': text})
         try:
-            client = anthropic.Anthropic(api_key=api_key)
+            client = anthropic.Anthropic(api_key=load_key()[0], base_url=api_url())
             runner = client.beta.messages.tool_runner(
                 model=MODEL,
                 max_tokens=MAX_TOKENS,
@@ -336,6 +353,21 @@ class ApiKeyDialog(QDialog):
         self.accept()
 
 
+class ReplyView(QTextBrowser):
+    """Shows the conversation as formatted text and nothing more. A reply is written from what the tools return, and
+    that includes notes and names read from roast files, so it may carry a link or an image that nobody at the roaster
+    wrote: no link is followed (a tap on one does nothing) and nothing is loaded from a file or the network."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setOpenLinks(False)
+        self.setOpenExternalLinks(False)
+
+    @override
+    def loadResource(self, type:int, name:QUrl) -> Any: # pylint: disable=redefined-builtin,unused-argument # noqa: A002 # Qt's parameter names
+        return None
+
+
 class ClaudePanel(QDialog):
     """A non-modal chat window that stays above the main window."""
 
@@ -368,9 +400,8 @@ class ClaudePanel(QDialog):
         top.addWidget(new_button)
         top.addWidget(key_button)
 
-        self.view = QTextBrowser()
+        self.view = ReplyView()
         self.view.setObjectName('claude_view')
-        self.view.setOpenExternalLinks(True)
         self.view.setStyleSheet(f'font-size: {int(9 * mm * 0.36)}px;')
 
         quick = QGridLayout()
@@ -418,10 +449,10 @@ class ClaudePanel(QDialog):
         super().closeEvent(a0)
 
     def update_status(self) -> None:
-        key, source = load_key()
+        source = key_source()
         if self.chat.busy:
             return
-        self.status.setText(f'Claude Opus 5.5 · key from {source}' if key else 'No API key yet: tap “API key”.')
+        self.status.setText(f'Claude Opus 5.5 · key from {source}' if source else 'No API key yet: tap “API key”.')
 
     def set_working(self, text:str) -> None:
         self.status.setText(f'Claude is {text}')
@@ -447,8 +478,7 @@ class ClaudePanel(QDialog):
     def ask(self, prompt:str, effort:str, shown:str) -> None:
         if self.chat.busy:
             return
-        key, _ = load_key()
-        if not key:
+        if not key_source():
             self.add('Note', 'Set an API key first: tap “API key”.')
             self.edit_key()
             return
@@ -456,7 +486,7 @@ class ClaudePanel(QDialog):
         for b in (*self.quick_buttons, self.send_button):
             b.setEnabled(False)
         self.set_working('thinking…')
-        self.chat.send(prompt, effort, key)
+        self.chat.send(prompt, effort)
 
     def on_done(self) -> None:
         for b in (*self.quick_buttons, self.send_button):

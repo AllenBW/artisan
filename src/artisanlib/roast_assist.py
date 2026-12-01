@@ -31,6 +31,7 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 import os
+import html
 import time
 import bisect
 import logging
@@ -106,6 +107,7 @@ class Tile(QPushButton):
         self.value.setObjectName(f'{name}_value')
         self.full_value = ''
         for label in (self.caption, self.value):
+            label.setTextFormat(Qt.TextFormat.PlainText) # they show names from roast files: never as markup
             label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
             label.setAlignment(Qt.AlignmentFlag.AlignCenter)
             label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
@@ -167,6 +169,7 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
         # the roaster is never run without all three elements on at the start: every roast starts with them on
         self.elements:list[bool] = [True] * len(ELEMENTS)
         self.start_recorded = False # element state recorded at the start of the current recording
+        self.guide_html = '' # the guide's text as last shown: read by the assistant's tools from their own thread
         self.cooldown_announced = False
         self.last_flagstart = False
         self.last_flagon = False
@@ -493,7 +496,7 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
         path = str(getattr(aw, 'curFile', '') or '')
         if not path or aw.qmc.safesaveflag:
             return f'<span style="color:{ATTENTION}"><b>Not saved yet</b>: File › Save</span>'
-        text = f'<span style="color:#3fb950"><b>✓ Saved</b></span> {os.path.splitext(os.path.basename(path))[0]}'
+        text = f'<span style="color:#3fb950"><b>✓ Saved</b></span> {html.escape(os.path.splitext(os.path.basename(path))[0])}'
         try:
             from artisanlib import roast_archive # pylint: disable=import-outside-toplevel
             archive = roast_archive._instance # pylint: disable=protected-access
@@ -504,7 +507,7 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
                 elif result.endswith('pushed') and 'not pushed' not in result:
                     text += ' · <span style="color:#3fb950"><b>✓ archived</b></span>'
                 elif result:
-                    text += f' · <span style="color:{ATTENTION}">archive: {result[:60]}</span>'
+                    text += f' · <span style="color:{ATTENTION}">archive: {html.escape(result[:60])}</span>'
         except Exception as e: # pylint: disable=broad-except
             _log.debug(e)
         return text
@@ -569,6 +572,7 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
         # the guide blinks for some seconds after a roast level alert, like the badge in the top row
         flash = time.monotonic() < getattr(self.aw, 'roastLevelFlashUntil', 0.) and not bool(self.guide.property('flash'))
         text = self.guide_text()
+        self.guide_html = text
         if flash: # on the orange of the blink, orange text (the countdown itself) would vanish: it goes white
             text = text.replace(f'color:{ATTENTION}', 'color:#ffffff')
         self.guide.setText(text)
@@ -598,7 +602,8 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
         bg = self.background_entry()
         med = self.history.batch_size_medians(w) if w > 0 else {}
         ref = bg or {}
-        ref_name = f"#{ref['name'].split(' ')[0]}" if bg else (f"{med.get('roasts')} roasts at {int(w)} g" if med.get('roasts') else '')
+        # the guide is rich text: names that come from roast files are escaped, so they can never be read as markup
+        ref_name = html.escape(f"#{ref['name'].split(' ')[0]}") if bg else (f"{med.get('roasts')} roasts at {int(w)} g" if med.get('roasts') else '')
         def target(key:str) -> float|None:
             v = ref.get(key) if bg else None
             return v if isinstance(v, (int, float)) else med.get(key)
@@ -609,7 +614,7 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
         if bg is None:
             bg_note = f'<br><span style="color:{ATTENTION}">No matching background: tap BEAN.</span>'
         elif normalize_bean(bg['bean']) != normalize_bean(bean) or (w > 0 and bg['weight_in_g'] and abs(bg['weight_in_g'] - w) > 0.1 * w):
-            other = bg['bean'] if normalize_bean(bg['bean']) != normalize_bean(bean) else f'{int(bg["weight_in_g"] or 0)} g'
+            other = html.escape(str(bg['bean'])) if normalize_bean(bg['bean']) != normalize_bean(bean) else f'{int(bg["weight_in_g"] or 0)} g'
             bg_note = f'<br><span style="color:{ATTENTION}">Background {ref_name} is {other}: tap BEAN.</span>'
 
         if not qmc.flagon:

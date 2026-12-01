@@ -44,6 +44,7 @@ class Driver:
         # slaves whose 1st, (every+1)th, ... write the simulator leaves unanswered: pymodbus must get them through on a repeat
         self.write_drops = {int(f.split('=', 1)[1].split(':')[0]) for f in faults.split(';') if f.startswith('dropwrite=')}
         self.writes: list[tuple[int, int, int, bool]] = [] # outcome of every MODBUS write (device, register, value, confirmed)
+        self.port = port
         self.sim = ModbusTcpClient('127.0.0.1', port=port)
         self.out = out.open('a', encoding='utf-8', buffering=1)
         self.out_dir = out.parent # full-resolution screenshots of Artisan's own window go next to the driver log
@@ -58,6 +59,21 @@ class Driver:
         self.failures: list[str] = []
         self.claude_replies = 0
         self.tasting_roast = ''
+
+    # The driver presses ON and sends fan and drum commands, so it must only ever run against the simulator. The
+    # launcher (e2e-test.ps1) builds a settings profile that points there and checks it; this is the driver's own
+    # check, on the settings Artisan actually loaded, so a mistake in the launcher or a run by hand under the roaster's
+    # profile cannot reach the real roaster. Returns why not, or '' when all is well.
+    def not_the_simulator(self, aw: Any) -> str:
+        profile = os.environ.get('ARTISAN_SETTINGS_PROFILE', '')
+        if profile != 'E2E':
+            return f"the settings profile is {profile or 'the default'!r}, not 'E2E'"
+        modbus = aw.modbus
+        if int(modbus.type) != 3: # 3: MODBUS TCP (0-2 are the serial modes, the roaster is RTU on a COM port)
+            return f'MODBUS type is {modbus.type} (port {modbus.comport}), not TCP'
+        if str(modbus.host).strip() not in {'127.0.0.1', 'localhost'} or int(modbus.port) != self.port:
+            return f'MODBUS points at {modbus.host}:{modbus.port}, not the simulator on 127.0.0.1:{self.port}'
+        return ''
 
     def record(self, action: str, **data: Any) -> None:
         now = time.time()
@@ -736,6 +752,10 @@ class Driver:
             if self.aw is None:
                 for w in QApplication.topLevelWidgets():
                     if type(w).__name__ == 'ApplicationWindow' and w.isVisible():
+                        problem = self.not_the_simulator(w)
+                        if problem: # nothing has been tapped yet: leave at once, without closing through the GUI
+                            self.record('abort', why=f'not driving this Artisan: {problem}')
+                            os._exit(4)
                         self.aw = w
                         assert self.sim.connect(), 'simulator not reachable'
                         w.modbus.write_listeners.append(lambda *outcome: self.writes.append(outcome)) # from the MODBUS thread
@@ -775,6 +795,9 @@ def main() -> None:
     ap.add_argument('--maximize', action='store_true', help='maximize the window, as used at the roaster')
     ap.add_argument('--faults', default='', help="faults injected by the simulator, eg. 'drop=25:10:3;reject=22:8193:250;dropwrite=23:4'")
     args = ap.parse_args()
+    if os.environ.get('ARTISAN_SETTINGS_PROFILE', '') != 'E2E': # before Artisan is even started (see not_the_simulator)
+        sys.exit("The E2E driver only runs with the settings profile 'E2E' (ARTISAN_SETTINGS_PROFILE), which "
+            'dev/e2e-test.ps1 points at the simulator. It presses ON and sends fan and drum commands.')
     session = Path(os.environ.get('ARTISAN_SESSION_DIR', Path.home() / 'artisan-sessions'))
     session.mkdir(parents=True, exist_ok=True)
 

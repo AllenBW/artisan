@@ -21,6 +21,7 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 import os
+import html
 import json
 import uuid
 import logging
@@ -250,6 +251,7 @@ class TastingDialog(QDialog):
             keypad.addWidget(b, i // 2, 6 + i % 2)
 
         self.last = QLabel()
+        self.last.setTextFormat(Qt.TextFormat.PlainText) # it shows tasting notes: never as markup
         self.last.setObjectName('tasting_last')
         self.last.setWordWrap(True)
         self.use_last = QPushButton('Start from last')
@@ -405,7 +407,7 @@ class TastingDialog(QDialog):
         earlier = self.log.for_roast(r['name'])
         text = ' · '.join(bits)
         if earlier:
-            text += f'<br>Tasted before ({len(earlier)}): ' + describe(earlier[0])
+            text += f'<br>Tasted before ({len(earlier)}): ' + html.escape(describe(earlier[0])) # rich text: notes are never markup
         self.roast_info.setText(text)
         self.update_last()
 

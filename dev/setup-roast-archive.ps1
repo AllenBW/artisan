@@ -91,6 +91,17 @@ if (-not $NoGitHub -and -not (git -C $full remote)) {
     $ErrorActionPreference = 'Stop'
     Write-Host "Private repository: $(gh repo view $Name --json url -q .url)" -ForegroundColor Green
 } elseif (git -C $full remote) {
+    # the archive holds every roast and the tasting notes: never push it to a repository that isn't private (any
+    # more). Where GitHub can't be asked (no gh, not signed in, another host) the push goes ahead as before.
+    $visibility = ''
+    if (Get-Command gh -ErrorAction SilentlyContinue) {
+        $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+        $visibility = "$(gh repo view (git -C $full remote get-url origin) --json visibility -q .visibility 2>$null)".Trim()
+        $ErrorActionPreference = $eap
+    }
+    if ($visibility -and $visibility -ne 'PRIVATE') {
+        throw "The archive's remote ($(git -C $full remote get-url origin)) is $visibility, not private: nothing was pushed. Make it private, or remove the remote (git -C `"$full`" remote remove origin)."
+    }
     git -C $full push --quiet --set-upstream origin HEAD
 }
 

@@ -127,7 +127,13 @@ def install(aw:'ApplicationWindow', assist:'RoastAssist|None') -> None:
         return
     _instance = RoastMcpServer(aw, assist)
     server = _instance
-    enabled = os.environ.get('ARTISAN_MCP', '').strip() == '1' or bool(QSettings().value('Assistant/mcpEnabled', False, type=bool))
+    # ARTISAN_MCP=1 (set by run-dev.ps1) turns the server on until the menu item has been used; from then on what was
+    # chosen there holds, so the server can be switched off for good on a build whose launcher sets the variable
+    settings = QSettings()
+    if settings.contains('Assistant/mcpEnabled'):
+        enabled = bool(settings.value('Assistant/mcpEnabled', False, type=bool))
+    else:
+        enabled = os.environ.get('ARTISAN_MCP', '').strip() == '1'
     action = QAction(QApplication.translate('Menu', 'Claude Assistant (MCP server)'), aw)
     action.setCheckable(True)
     def toggled(on:bool) -> None:
