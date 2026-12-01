@@ -17,7 +17,7 @@ Report problems with Artisan Touch, and how it went on your machine, in [this re
    - `ruff check .` and `mypy` from `src/`;
    - `pytest` from `src/`;
    - for anything that touches the roast screen or the machine communication: `.\dev\e2e-test.ps1` and `.\dev\e2e-test.ps1 -Faults`. Both must pass. The test runs against the simulator, never a real roaster, and needs the screen unlocked.
-5. Open the pull request with what changed and why, and with the E2E results if you ran them.
+5. Open the pull request with what changed and why, and with the E2E results if you ran them. The [Checks workflow](.github/workflows/checks.yml) runs ruff, pylint, mypy, codespell and pytest on it; the E2E test needs Windows and a screen, so it isn't part of CI.
 
 Never test changes against a real roaster unattended. The simulator (`dev/fz94_sim.py`) exists so you don't have to.
 

@@ -1,6 +1,8 @@
 Artisan Touch
 =============
 
+[![Checks](https://github.com/AllenBW/artisan-touch/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/AllenBW/artisan-touch/actions/workflows/checks.yml)
+
 A touch-first fork of [Artisan](https://github.com/artisan-roaster-scope/artisan), the open-source software for recording, analysing and controlling coffee roasts.
 
 Artisan Touch adds:
