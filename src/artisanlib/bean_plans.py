@@ -16,6 +16,9 @@
 #     "dtr_min": 20, "dtr_max": 25,                the drop window, in % of the roast time (both or neither)
 #     "level": "City",                             the roast level to drop at (Half City, City, City+, Full City)
 #     "cues": {"preheat": "...", "drying": "...", "maillard": "...", "development": "..."},
+#     "actions": [{"at": "BT 175", "do": "Right element off"},        what to do during the roast, and when:
+#                 {"at": "first crack", "do": "Center off, fan 120"}],  "BT 175", "ET 160", "8:30" (after CHARGE),
+#                                                                       "DRY END" or "first crack", either "+ 0:30"
 #     "lessons": [{"date": "2026-12-03", "roast": "#162", "text": "what the roast showed, and what to do next time"}]
 #   }]}
 #
@@ -27,10 +30,16 @@
 # without enough roasts of both by a power of the weight ratio. The development time is kept: over 150 roasts on an
 # FZ94 it hardly moved with the batch size (2:18 at 875 g, 2:00 at 1800 g) while first crack went from 5:58 to 12:54.
 #
+# Actions make a plan something to act on during the roast: the guide names the next one with a countdown ("Next:
+# Right element off at BT 175 · in ~0:45") and says "NOW: Right element off" when its moment has come. A BT or ET
+# action counts from two minutes after CHARGE (before, the probe still shows the empty drum).
+#
 # What is kept where. The plan is what to aim for next time, and its lessons are why: what earlier roasts of the bean
 # showed, newest last (the roast setup shows the last one, the agent sees all). What a roast was aimed at is kept with
 # that roast: at DROP the plan it was roasted to goes into the roast's notes (note()), so it is still there after the
-# plan was changed. The roast archive commits this file with the roasts, which keeps every version of a plan.
+# plan was changed. What came of it is added to the plan's lessons by the app once the roast is weighed (outcome(),
+# save_lesson()): the marks and the loss next to what the plan had. The roast archive commits this file with the
+# roasts, which keeps every version of a plan.
 #
 # The file is read when Artisan starts and each time the roast setup opens, never while the guide runs: the roast
 # folder may be on a network or cloud drive.
@@ -53,6 +62,7 @@ import os
 import re
 import json
 import logging
+import tempfile
 import threading
 from collections.abc import Callable
 from typing import Final, Any
@@ -69,6 +79,15 @@ ABOUT_MAX: Final[int] = 200
 CUE_MAX: Final[int] = 70 # two lines of the guide
 LESSON_MAX: Final[int] = 400 # characters of one lesson
 LESSONS_MAX: Final[int] = 30 # lessons kept per plan (the newest)
+ACTION_MAX: Final[int] = 34 # characters of what an action says to do: 'NOW: ' and it fit one line of the guide
+ACTIONS_MAX: Final[int] = 12 # actions of a plan
+ACTION_NOW_S: Final[float] = 45.0 # how long the guide says NOW once an action's moment has come
+ACTION_RISE_S: Final[float] = 120.0 # a BT or ET action counts from this long after CHARGE
+ACTION_ETA_SHOWN: Final[float] = 300.0 # a countdown longer than this is not shown
+MARKS: Final[dict[str, tuple[str, str]]] = { # how a mark may be written in an action: (the mark, how it is shown)
+    'charge': ('charge', 'CHARGE'), 'dry end': ('dry', 'DRY END'), 'dry': ('dry', 'DRY END'),
+    'first crack': ('fcs', 'first crack'), 'fc': ('fcs', 'first crack'), 'fcs': ('fcs', 'first crack')}
+_write_lock: Final[threading.Lock] = threading.Lock() # one writer of a plans file at a time
 PHASES: Final[tuple[str, ...]] = ('preheat', 'drying', 'maillard', 'development')
 SCALE_TOLERANCE: Final[float] = 0.10 # a batch within 10 % of the plan's batch size is roasted to the plan as written
 SCALE_MIN_ROASTS: Final[int] = 5 # roasts of a batch size needed for its median times to scale a plan
@@ -114,6 +133,25 @@ def level_index(value:Any) -> int|None:
     return None
 
 
+def parse_at(value:Any) -> dict[str, Any]|None:
+    """When an action is due, from 'BT 175', 'ET 160', '8:30', 'DRY END', 'first crack' or a mark '+ 0:30'; None if it is
+    none of these. 'at' is how it is shown."""
+    if not isinstance(value, str):
+        return None
+    written = ' '.join(value.split()).lower()
+    m = re.fullmatch(r'(bt|et) ?(\d{2,3}(?:\.\d)?)', written)
+    if m:
+        return {'kind': m.group(1), 'value': float(m.group(2)), 'at': f'{m.group(1).upper()} {float(m.group(2)):g}'}
+    if seconds(written) is not None:
+        return {'kind': 'time', 'value': seconds(written), 'at': mmss(seconds(written))}
+    m = re.fullmatch(r'([a-z ]+?)(?: ?\+ ?(\d{1,2}:[0-5]\d))?', written)
+    if m and m.group(1) in MARKS:
+        mark, shown = MARKS[m.group(1)]
+        offset = seconds(m.group(2)) or 0.0 if m.group(2) else 0.0
+        return {'kind': 'mark', 'mark': mark, 'offset': offset, 'at': shown + (f' + {mmss(offset)}' if offset else '')}
+    return None
+
+
 def clean(raw:dict[str, Any]) -> dict[str, Any]|None:
     """A plan as the guide uses it: times in seconds, the level as an index, texts cut to length, and nothing that is
     not a plausible value. None without a bean."""
@@ -147,14 +185,57 @@ def clean(raw:dict[str, Any]) -> dict[str, Any]|None:
         kept = {phase: cue for phase, cue in kept.items() if cue}
         if kept:
             plan['cues'] = kept
+    actions = raw.get('actions')
+    if isinstance(actions, list):
+        todo = []
+        for item in actions:
+            when = parse_at(item.get('at')) if isinstance(item, dict) else None
+            what = text(item.get('do'), ACTION_MAX) if isinstance(item, dict) else ''
+            if when is not None and what:
+                todo.append({**when, 'do': what})
+        if todo:
+            plan['actions'] = todo[:ACTIONS_MAX]
     lessons = raw.get('lessons')
     if isinstance(lessons, list):
-        learned = [{'date': text(item.get('date'), 10), 'roast': text(item.get('roast'), 40), 'text': text(item.get('text'), LESSON_MAX)}
-            for item in lessons if isinstance(item, dict)]
-        learned = [item for item in learned if item['text']][-LESSONS_MAX:]
+        learned = [{'date': text(item.get('date'), 10), 'roast': text(item.get('roast'), 40), 'text': text(item.get('text'), LESSON_MAX),
+            'source': text(item.get('source'), 10)} for item in lessons if isinstance(item, dict)]
+        learned = [{key: value for key, value in item.items() if value or key != 'source'} for item in learned if item['text']][-LESSONS_MAX:]
         if learned:
             plan['lessons'] = learned
     return plan
+
+
+def next_action(actions:list[dict[str, Any]], t:float, bt:float|None, et:float|None, ror:float|None, marks:dict[str, float|None],
+        reached:dict[int, float]) -> tuple[str, dict[str, Any], float|None]|None:
+    """What the plan says to do now or next, at roast time t (seconds after CHARGE): ('now', action, 0) for ACTION_NOW_S
+    from the moment an action is due, else ('next', action, seconds until it is due, None if that cannot be told),
+    else None. marks: seconds after CHARGE of 'dry' and 'fcs' (None while not marked). reached: when each action (by
+    its index) was first due, kept by the caller for the roast and filled in here."""
+    now:dict[str, Any]|None = None
+    coming:tuple[dict[str, Any], float|None]|None = None
+    for i, action in enumerate(actions):
+        due, eta = False, None
+        if action['kind'] in {'bt', 'et'}:
+            reading = bt if action['kind'] == 'bt' else et
+            if reading is not None and t >= ACTION_RISE_S:
+                due = reading >= action['value']
+                if not due and action['kind'] == 'bt' and ror is not None and ror > 0.5:
+                    eta = (action['value'] - reading) / ror * 60
+        elif action['kind'] == 'time':
+            due, eta = t >= action['value'], max(0.0, action['value'] - t)
+        else:
+            base = 0.0 if action['mark'] == 'charge' else marks.get(action['mark'])
+            if base is not None:
+                due, eta = t >= base + action['offset'], max(0.0, base + action['offset'] - t)
+        if i in reached or due:
+            reached.setdefault(i, t)
+            if now is None and t - reached[i] <= ACTION_NOW_S:
+                now = action
+        elif coming is None:
+            coming = (action, eta)
+    if now is not None:
+        return 'now', now, 0.0
+    return ('next', coming[0], coming[1]) if coming is not None else None
 
 
 def scaled(plan:dict[str, Any], weight_g:float, medians:Callable[[float], dict[str, Any]]|None = None) -> dict[str, Any]:
@@ -215,6 +296,8 @@ def describe(plan:dict[str, Any]) -> list[str]:
         cue = plan.get('cues', {}).get(phase)
         if cue:
             lines.append(f'{phase.capitalize()}: {cue}')
+    if plan.get('actions'):
+        lines.append('Actions: ' + '; '.join(f"{action['at']}: {action['do']}" for action in plan['actions']))
     if plan.get('lessons'):
         last = plan['lessons'][-1]
         when = ', '.join(part for part in (last['roast'], last['date']) if part)
@@ -227,6 +310,66 @@ def note(plan:dict[str, Any]) -> str:
     was learned before."""
     trimmed = {key: value for key, value in plan.items() if key not in {'about', 'lessons'}}
     return ' | '.join(describe(trimmed))
+
+
+def outcome(plan:dict[str, Any], result:dict[str, Any]) -> str:
+    """What came of a roast, next to what its plan had, as the text of a lesson. result: 'weight_in_g', 'dry_time',
+    'fcs_time', 'fcs_bt', 'drop_time', 'drop_bt', 'dev_time', 'dtr_pct', 'loss_pct' (each may be missing or None)."""
+    def planned(key:str) -> str:
+        return f' (plan {mmss(plan[key])})' if key in plan else ''
+    def has(key:str) -> bool:
+        return isinstance(result.get(key), (int, float)) and not isinstance(result.get(key), bool)
+    parts = []
+    if has('weight_in_g') and result['weight_in_g'] > 0:
+        parts.append(f"{result['weight_in_g']:.0f} g")
+    if has('dry_time'):
+        parts.append(f"DRY END {mmss(result['dry_time'])}{planned('dry_time')}")
+    if has('fcs_time'):
+        parts.append(f"first crack {mmss(result['fcs_time'])}" + (f" at BT {result['fcs_bt']:.0f}" if has('fcs_bt') else '') + planned('fcs_time'))
+    if has('dev_time'):
+        parts.append(f"development {mmss(result['dev_time'])}" + (f", {result['dtr_pct']:.0f} %" if has('dtr_pct') else '') + planned('dev_time'))
+    if has('drop_time'):
+        level = f", at {ROAST_LEVELS[plan['level']]}" if 'level' in plan else ''
+        aimed = f" (plan {mmss(plan['drop_time'])}{level})" if 'drop_time' in plan else (f' (plan{level[1:]})' if level else '')
+        parts.append(f"DROP {mmss(result['drop_time'])}" + (f" at BT {result['drop_bt']:.0f}" if has('drop_bt') else '') + aimed)
+    if has('loss_pct'):
+        parts.append(f"loss {result['loss_pct']:.1f} %")
+    return ' · '.join(parts)
+
+
+def save_lesson(path:str, bean:str, lesson:dict[str, str], known_as:str = '') -> bool:
+    """Adds a lesson to the plan of a bean in the plans file; False if the file has no plan for the bean or cannot be
+    written. A lesson the app wrote for the same roast before is replaced (a roast weighed again), also one it wrote
+    under the name the roast was known as before it had its batch number. The file is written whole to a new file
+    that then takes its place."""
+    entry = {key: text(lesson.get(key), limit) for key, limit in (('date', 10), ('roast', 40), ('text', LESSON_MAX), ('source', 10))}
+    if not entry['text']:
+        return False
+    with _write_lock:
+        try:
+            with open(path, encoding='utf-8-sig') as f:
+                data = json.load(f)
+            rows = data.get('plans') if isinstance(data, dict) else data
+            for raw in rows if isinstance(rows, list) else []:
+                if isinstance(raw, dict) and normalize_bean(text(raw.get('bean'), BEAN_MAX)) == normalize_bean(bean) and normalize_bean(bean):
+                    before = raw.get('lessons')
+                    kept = [item for item in (before if isinstance(before, list) else [])
+                        if not (isinstance(item, dict) and entry['source'] == 'app' and item.get('source') == 'app'
+                            and item.get('roast') in {entry['roast'], known_as or entry['roast']})]
+                    raw['lessons'] = [*kept, {key: value for key, value in entry.items() if value}][-LESSONS_MAX:]
+                    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path) or '.', prefix='.bean-plans-', suffix='.tmp')
+                    try:
+                        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+                            json.dump(data, f, indent=2, ensure_ascii=False)
+                            f.write('\n')
+                        os.replace(tmp, path)
+                    finally:
+                        if os.path.exists(tmp):
+                            os.remove(tmp)
+                    return True
+        except Exception as e: # pylint: disable=broad-except
+            _log.info('lesson not saved (%s): %s', path, e)
+    return False
 
 
 def default_path(history_folder:str) -> str:

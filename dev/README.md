@@ -79,6 +79,7 @@ View → **Touch Controls**. It's for the sliders actually used while roasting (
   - preheat readiness against the charge ET (default 180 °C, with your median for this batch size)
   - phase times against the background roast
   - first-crack ETA from BT and rate of rise
+  - what the bean's plan says to do next, with a countdown, and `NOW:` in orange when its moment has come (see Roast plans)
   - live development time and ratio against the drop window (20–25 %)
   - after DROP: the cool-down to ET 100 °C and a reminder to weigh out
 - **Elements Left / Center / Right** (left of the row under the top row, next to the next-mark button and the readings): tap when you switch an element on or off. There's no intensity, only on/off.
@@ -116,12 +117,15 @@ View → **Touch Controls**. It's for the sliders actually used while roasting (
     }]}
     ```
   - The file is read when Artisan starts and each time the roast setup opens. A cue is cut at 70 characters (two lines of the guide).
+  - **Actions** make a plan something to act on during the roast: `"actions": [{"at": "BT 175", "do": "Right element off"}, {"at": "first crack", "do": "Center element off, fan 120"}]`. `at` is `BT 175`, `ET 160`, a time after CHARGE (`8:30`), `DRY END` or `first crack`, the last two also `+ 0:30`. The guide names the next one under its first line (`Next: Right element off at BT 175 · in ~0:45`), and for 45 seconds from its moment says `NOW: Right element off` in orange, blinks, and repeats it in Artisan's message line. A BT or ET action counts from two minutes after CHARGE; `do` is cut at 34 characters.
   - **What is kept where:**
     - *What to aim for next time* is the plan: its targets and its cues (when to switch an element off, when to raise the fan).
     - *Why* is the plan's `lessons`: what earlier roasts of the bean showed, newest last (`{"date": ..., "roast": "#162", "text": ...}`). The roast setup shows the last one; the agent sees all.
+    - *What came of a roast* is added to the lessons by the app itself, once the roast is weighed (or the roaster goes OFF unweighed): its marks and loss next to what the plan had (`DRY END 5:44 (plan 5:45) · first crack 10:12 at BT 188 (plan 10:15) · ...`, `"source": "app"`).
+    - *What to do about it* is a lesson too: the agent's Debrief ends with one (`add_lesson`, `"source": "agent"`), or write it by hand. Neither the app nor the agent changes a plan's targets or actions: that stays with whoever edits the file.
     - *What a roast was aimed at* is kept with that roast: at DROP the plan it was roasted to goes into the roast's notes as a `[plan]` line, so it is still there after the plan was changed.
     - *Every version of a plan* is kept by the roast archive, which commits `bean-plans.json` with the roasts.
-    - A longer review of a roast goes into `dev/analysis/` (for example `roast-2026-12-03-review.md`).
+    - *A longer review of a roast* is a Markdown file in `reviews/` of the roast folder, named after the roast (`162 Honduras Pacavita Washed 2026-12-03.md`). The agent reads them (`list_reviews`, `get_review`), and the roast archive commits them.
 - **Weigh out** (tap OUT): type the scale reading on the keypad; the stored cooling-container weight (default 1,246 g) is subtracted, and the loss % is checked.
 - Settings: QSettings group `RoastAssist` (chargeET, chargeFan, chargeDrum, dtrMin, dtrMax, safeET, tare, historyFolder, beanPlans).
 
@@ -170,9 +174,9 @@ Entries are appended to `tasting-log.jsonl` in the roast folder, so they travel 
 
 **Ask agent** on the touch panel (or View → Agent panel) opens a chat window that stays above the chart. The agent is whichever model you plug in under **Agent settings**.
 - **Quick prompts:** *How's it going?*, *What next?*, *Debrief* and *Dial in*, plus a text field.
-- **Tools:** it uses the same read-only tools as the MCP server. It can read the roast, history and tastings, and add notes and tastings, but it can't change the roaster.
+- **Tools:** it uses the same tools as the MCP server. It can read the roast, history, tastings, bean plans and reviews, and add notes, tastings and lessons, but it can't change the roaster or a plan's targets and actions.
 - **Replies are text only:** a link in a reply does nothing when tapped and no image is loaded, because a reply is written from roast files and notes that anyone could have written. The assistant is told to treat what the tools return as data, not instructions.
-- **Limits on what it writes:** a note is at most 500 characters and a roast holds about 20,000 characters of notes; a tasting's descriptors are the dialog's own words.
+- **Limits on what it writes:** a note is at most 500 characters and a roast holds about 20,000 characters of notes; a tasting's descriptors are the dialog's own words; a lesson is at most 400 characters and a plan keeps its newest 30.
 - **Agent settings:** the kind of connection, its address, its model and its API key.
   - **Anthropic:** Claude, with a key from console.anthropic.com. It always talks to `https://api.anthropic.com` (`ANTHROPIC_BASE_URL` is ignored, except by the end-to-end test, which has no real key); `ANTHROPIC_API_KEY` overrides the stored key. The model is Claude Opus 5.5 unless you name another.
   - **OpenAI-compatible:** any service or local server that speaks the OpenAI chat completions API with tool calling. Give its base address (as a rule ending in `/v1`) and a model it serves, for example `http://localhost:11434/v1` for a model running on this computer, which may need no key.

@@ -43,6 +43,19 @@ class Tools:
         self.notes.append(text)
         return 'note added'
 
+    def bean_plan(self, bean:str) -> dict[str, Any]:
+        return {'bean': bean or 'the bean on the roaster', 'plan': None}
+
+    def add_lesson(self, text:str, bean:str) -> str:
+        self.notes.append(f'lesson for {bean or "this bean"}: {text}')
+        return 'lesson added'
+
+    def list_reviews(self) -> list[str]:
+        return ['162 Honduras']
+
+    def get_review(self, name:str) -> dict[str, Any]:
+        return {'name': name, 'text': 'what happened'}
+
 
 class Endpoint(BaseHTTPRequestHandler):
     """Answers like an OpenAI-compatible server: a question gets two tool calls, their results get a text."""
@@ -136,7 +149,7 @@ def test_conversation_with_tool_calls(endpoint:str) -> None:
     assert first['authorization'] == second['authorization'] == 'Bearer k-test'
     assert first['body']['model'] == 'some-model'
     assert first['body']['messages'][0]['role'] == 'system'
-    assert len(first['body']['tools']) == 8
+    assert len(first['body']['tools']) == 12
     results = [m for m in second['body']['messages'] if m['role'] == 'tool']
     assert [m['tool_call_id'] for m in results] == ['call_a', 'call_b']
     # the arguments are taken by name and made the type the tool wants; one the tool does not have is left out
@@ -188,6 +201,11 @@ def test_call_tool() -> None:
     assert json.loads(chat.call_tool('get_live_roast', '')) == {'state': 'recording', 'BT': 201.0}
     assert relay.status.emitted == ['reading the live roast…']
     assert chat.call_tool('add_roast_note', {'text': 'first crack heard'}) == 'note added'
+    assert json.loads(chat.call_tool('get_bean_plan', '{}')) == {'bean': 'the bean on the roaster', 'plan': None}
+    assert chat.call_tool('add_lesson', '{"text": "Cut heat earlier."}') == 'lesson added'
+    assert json.loads(chat.call_tool('list_reviews', None)) == ['162 Honduras']
+    assert json.loads(chat.call_tool('get_review', '{"name": 162}')) == {'name': '162', 'text': 'what happened'}
+    assert 'error' in json.loads(chat.call_tool('add_lesson', '{"bean": "B"}'))
     assert 'error' in json.loads(chat.call_tool('set_fan', '{"value": 120}'))
     assert 'error' in json.loads(chat.call_tool('add_roast_note', '{}'))
     assert 'error' in json.loads(chat.call_tool('add_roast_note', 'not json'))

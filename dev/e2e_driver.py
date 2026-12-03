@@ -482,7 +482,8 @@ class Driver:
             if bean is not None:
                 bean.setCurrentText('India Natural')
                 QApplication.processEvents()
-                self.check(plan is not None and not plan.isVisible(), 'roast setup hides the plan for a bean without one')
+                self.check(plan is not None and plan.isVisible() and 'Actions: BT 300: Fan to 60' in plan.text() and 'first crack 8:45' not in plan.text(),
+                    "roast setup shows the plan of the bean chosen next, not the one before")
                 self.record('set_bean', value='India Natural')
             preset = dlg.findChild(QPushButton, 'setup_weight_1200') # presets: the most roasted batch sizes
             if preset is not None:
@@ -739,7 +740,7 @@ class Driver:
             ('wait charge', ensure_charge),
             ('to TP+60', until_roast(130)),
             ('elements after charge', once(lambda: elements_check('after CHARGE', [True, True, True], [1, 1, 1]))),
-            ('guide drying', once(lambda: guide_check('drying', 'Drying', 'DRY END at'))),
+            ('guide drying', once(lambda: guide_check('drying', 'Drying', 'DRY END at', 'Next: Fan to 60 at BT 300'))),
             ('legend', once(legend_check)),
             ('panel places drying', once(lambda: panel_places_check('while drying'))),
             ('fan 20', once(lambda: self.drag(aw.slider1, 'fan slider', 20))),
@@ -765,7 +766,7 @@ class Driver:
             ('drum 25 outcome', wait(1.5)),
             ('check drum 25', once(lambda: check_panel_confirmation('drum', 22, 8193, 250))),
             ('to mid', until_roast(450)),
-            ('guide maillard', once(lambda: guide_check('Maillard', 'Maillard', 'First crack', 'expected in'))),
+            ('guide maillard', once(lambda: guide_check('Maillard', 'Maillard', 'First crack ~', 'Next: Fan to 60 at BT 300'))),
             ('panel places maillard', once(lambda: panel_places_check('in Maillard'))),
             ('shot maillard', once(lambda: self.shot('maillard'))),
             ('elements right off', once(lambda: elements_check('right off', [True, True, False], [1, 1, 1]))),

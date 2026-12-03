@@ -329,6 +329,18 @@ def main() -> None:
         if alog_p:
             notes = str(ast.literal_eval(alog_p.read_text(encoding='utf-8')).get('roastingnotes', ''))
             rep.check('MCP server', 'note added through MCP saved with the roast', 'probe note from e2e' in notes, notes[-120:])
+            rep.check('roast plan', 'the plan the roast was aimed at is in its notes', '[plan] Actions: BT 300: Fan to 60' in notes, notes[:200])
+        plans_p = folder / 'bean-plans.json'
+        try:
+            plans = json.loads(plans_p.read_text(encoding='utf-8-sig')).get('plans', []) if plans_p.exists() else []
+        except ValueError:
+            plans = []
+        learned = [lesson for plan in plans if plan.get('bean') == 'India Natural' for lesson in plan.get('lessons', [])]
+        rep.check('roast plan', "the roast's outcome was added to its plan's lessons, once, with the loss",
+            len(learned) == 1 and learned[0].get('source') == 'app' and 'DROP ' in learned[0].get('text', '') and 'loss ' in learned[0].get('text', ''),
+            str(learned)[:300])
+        rep.check('roast plan', "the other plan's lessons are untouched",
+            [lesson.get('roast') for plan in plans if plan.get('bean') == 'E2E Plan Bean' for lesson in plan.get('lessons', [])] == ['#6', '#7'])
         expected = {'list_tastings', 'add_tasting'}
         rep.check('MCP server', 'tasting tools offered', expected <= set(probe.get('tools', [])), str(probe.get('tools')))
         added = probe.get('add_tasting') or {}
@@ -357,7 +369,8 @@ def main() -> None:
         rep.check('Agent panel', 'server-side fallbacks (default) with their beta header', body.get('fallbacks') == 'default'
             and 'server-side-fallback-2026-07-01' in headers.get('anthropic-beta', ''), f"{body.get('fallbacks')} / {headers.get('anthropic-beta')}")
         tools = sorted(t.get('name', '') for t in body.get('tools', []))
-        rep.check('Agent panel', 'the read-only roast tools are offered (8)', len(tools) == 8 and 'get_live_roast' in tools and 'add_tasting' in tools, str(tools))
+        rep.check('Agent panel', 'the roast tools are offered (12)', len(tools) == 12 and 'get_live_roast' in tools and 'add_tasting' in tools
+            and 'get_bean_plan' in tools and 'add_lesson' in tools, str(tools))
         rep.check('Agent panel', 'no machine-control tool offered', not any(w in ' '.join(tools) for w in ('set_', 'write', 'fan', 'drum', 'heat', 'mark')), str(tools))
         # the SDK sends the key as x-api-key or (2.x) as a bearer token
         rep.check('Agent panel', 'API key taken from the environment (ANTHROPIC_API_KEY)',

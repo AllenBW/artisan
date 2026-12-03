@@ -45,6 +45,7 @@ DEBOUNCE_MS: Final[int] = 8000 # saves come in bursts (autosave, then a save aft
 ROASTS_DIR: Final[str] = 'roasts'
 TASTING_FILE: Final[str] = 'tasting-log.jsonl'
 PLANS_FILE: Final[str] = 'bean-plans.json' # the roast plans per bean: every version of a plan is kept by the commits
+REVIEWS_DIR: Final[str] = 'reviews' # write-ups of single roasts (Markdown), in the roast folder and in the archive
 
 
 def git_executable() -> str|None:
@@ -171,7 +172,19 @@ class RoastArchive:
                     plans_changed = True
             except OSError as e:
                 _log.debug('roast archive: %s %s', plans, e)
-        self.run_git('add', '--', ROASTS_DIR, *(name for name in (TASTING_FILE, PLANS_FILE) if (Path(self.repo) / name).exists()))
+        reviews_changed = 0
+        folder = self.assist.history.folder if self.assist is not None else ''
+        try:
+            for src_path in sorted((Path(folder) / REVIEWS_DIR).glob('*.md')) if folder and (Path(folder) / REVIEWS_DIR).is_dir() else []:
+                target = Path(self.repo) / REVIEWS_DIR / src_path.name
+                st = src_path.stat()
+                if not target.exists() or target.stat().st_size != st.st_size or int(target.stat().st_mtime) != int(st.st_mtime):
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(src_path, target)
+                    reviews_changed += 1
+        except OSError as e:
+            _log.debug('roast archive: reviews %s', e)
+        self.run_git('add', '--', ROASTS_DIR, *(name for name in (TASTING_FILE, PLANS_FILE, REVIEWS_DIR) if (Path(self.repo) / name).exists()))
         if self.run_git('diff', '--cached', '--quiet').returncode == 0:
             return self.push_if_ahead()
         parts = []
@@ -183,6 +196,8 @@ class RoastArchive:
             parts.append('tastings')
         if plans_changed:
             parts.append('bean plans')
+        if reviews_changed:
+            parts.append(f'{reviews_changed} review' + ('s' if reviews_changed != 1 else ''))
         message = '; '.join(parts) or 'update'
         commit = self.run_git('commit', '-m', message[:200])
         if commit.returncode != 0:

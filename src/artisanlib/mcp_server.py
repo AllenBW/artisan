@@ -4,7 +4,8 @@
 # follow the live roast and look up past roasts and tastings, to guide and teach while roasting.
 #
 # It is read-only towards the machine: no tool changes fan, drum, heat, marks or anything sent over MODBUS.
-# The only writes are a note on the current roast and a tasting entry (artisanlib/roast_tools.py).
+# The only writes are a note on the current roast, a tasting entry and a lesson kept with a bean's plan
+# (artisanlib/roast_tools.py).
 #
 # Runs on its own thread with streamable HTTP, bound to 127.0.0.1 only (default port 8765, path /mcp).
 # Enabled with the environment variable ARTISAN_MCP=1 or View > Agent access (MCP server).
@@ -91,6 +92,22 @@ class RoastMcpServer:
         @server.tool(description=d['add_roast_note']) # type: ignore[untyped-decorator,unused-ignore]
         def add_roast_note(text:str) -> str:
             return tools.add_roast_note(text)
+
+        @server.tool(description=d['get_bean_plan']) # type: ignore[untyped-decorator,unused-ignore]
+        def get_bean_plan(bean:str = '') -> dict[str, Any]:
+            return tools.bean_plan(bean)
+
+        @server.tool(description=d['add_lesson']) # type: ignore[untyped-decorator,unused-ignore]
+        def add_lesson(text:str, bean:str = '') -> str:
+            return tools.add_lesson(text, bean)
+
+        @server.tool(description=d['list_reviews']) # type: ignore[untyped-decorator,unused-ignore]
+        def list_reviews() -> list[str]:
+            return tools.list_reviews()
+
+        @server.tool(description=d['get_review']) # type: ignore[untyped-decorator,unused-ignore]
+        def get_review(name:str) -> dict[str, Any]:
+            return tools.get_review(name)
 
         return server
 

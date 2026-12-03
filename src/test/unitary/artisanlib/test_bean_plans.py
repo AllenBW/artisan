@@ -3,7 +3,8 @@
 import json
 from pathlib import Path
 
-from artisanlib.bean_plans import BeanPlans, CUE_MAX, clean, describe, level_index, note, scaled, seconds, summary
+from artisanlib.bean_plans import (BeanPlans, CUE_MAX, clean, describe, level_index, next_action, note, outcome, parse_at, save_lesson,
+    scaled, seconds, summary)
 
 PLAN = {
     'bean': 'Honduras  Pacavita Washed',
@@ -149,3 +150,72 @@ def test_lessons_and_the_note_for_a_roast() -> None:
     assert "(times moved from the plan's 1200 g)" in note(scaled(plan, 1800))
     assert 'lessons' not in (clean({'bean': 'B', 'lessons': 'none'}) or {})
     assert note({'bean': 'B'}) == ''
+
+
+def test_actions() -> None:
+    assert parse_at('BT 175') == {'kind': 'bt', 'value': 175.0, 'at': 'BT 175'}
+    assert parse_at(' et160.5 ') == {'kind': 'et', 'value': 160.5, 'at': 'ET 160.5'}
+    assert parse_at('8:30') == {'kind': 'time', 'value': 510.0, 'at': '8:30'}
+    assert parse_at('Dry End') == {'kind': 'mark', 'mark': 'dry', 'offset': 0.0, 'at': 'DRY END'}
+    assert parse_at('first crack + 0:30') == {'kind': 'mark', 'mark': 'fcs', 'offset': 30.0, 'at': 'first crack + 0:30'}
+    for bad in ('soon', 'BT hot', 'BT 5', 'second crack', '', None, 175, 'first crack + soon'):
+        assert parse_at(bad) is None, bad
+    plan = clean({'bean': 'B', 'actions': [{'at': 'BT 175', 'do': 'Right element off'}, {'at': 'first crack', 'do': 'Center off, fan 120'},
+        {'at': 'whenever', 'do': 'x'}, {'at': 'BT 150'}, 'junk', {'at': '9:00', 'do': 'y' * 100}]})
+    assert plan is not None
+    assert [(a['at'], a['do']) for a in plan['actions']] == [('BT 175', 'Right element off'), ('first crack', 'Center off, fan 120'), ('9:00', 'y' * 34)]
+    assert describe(plan) == ['Actions: BT 175: Right element off; first crack: Center off, fan 120; 9:00: ' + 'y' * 34]
+    assert 'Actions: BT 175: Right element off' in note(plan)
+    actions = plan['actions'][:2]
+    reached:dict[int, float] = {}
+    def at(t:float, bt:float, ror:float|None, fcs:float|None = None) -> tuple[str, str, float|None]|None:
+        state = next_action(actions, t, bt, 150.0, ror, {'dry': 344.0, 'fcs': fcs}, reached)
+        return (state[0], state[1]['do'], state[2]) if state is not None else None
+    # the probe still shows the empty drum: a BT of 240 a minute in is not 'BT 175 reached'
+    assert at(60, 240, None) == ('next', 'Right element off', None)
+    assert at(300, 140, 10) == ('next', 'Right element off', 210.0)
+    assert at(480, 170, 10) == ('next', 'Right element off', 30.0)
+    assert at(480, 170, 0.2) == ('next', 'Right element off', None) # no countdown from a stalled rise
+    assert at(510, 175, 10) == ('now', 'Right element off', 0.0)
+    assert at(540, 173, 10) == ('now', 'Right element off', 0.0) # it stays due though BT dipped under 175 again
+    assert at(570, 181, 9) == ('next', 'Center off, fan 120', None) # first crack is not marked: no countdown
+    assert at(615, 188, 9, fcs=612.0) == ('now', 'Center off, fan 120', 0.0)
+    assert at(670, 195, 9, fcs=612.0) is None # nothing left to do
+    assert reached == {0: 510, 1: 615}
+    # an action after a mark counts down once the mark is there; one at a time after CHARGE always
+    later = clean({'bean': 'B', 'actions': [{'at': 'first crack + 1:00', 'do': 'Fan 120'}, {'at': '12:00', 'do': 'Drum 50'}]})
+    assert later is not None
+    assert next_action(later['actions'], 630, 190, 150, 9, {'dry': 344.0, 'fcs': 612.0}, {}) == ('next', later['actions'][0], 42.0)
+    assert next_action(later['actions'], 630, 190, 150, 9, {'dry': 344.0, 'fcs': None}, {}) == ('next', later['actions'][0], None)
+    assert next_action(later['actions'][1:], 630, 190, 150, 9, {}, {}) == ('next', later['actions'][1], 90.0)
+
+
+def test_outcome_and_saving_lessons(tmp_path:Path) -> None:
+    plan = clean({**PLAN, 'weight_g': 1800, 'dry_time': '5:45', 'fcs_time': '10:15'})
+    assert plan is not None
+    result = {'weight_in_g': 1800.0, 'dry_time': 344.0, 'fcs_time': 612.0, 'fcs_bt': 188.0, 'dev_time': 90.0, 'dtr_pct': 12.8,
+        'drop_time': 702.0, 'drop_bt': 204.0, 'loss_pct': 12.83}
+    assert outcome(plan, result) == ('1800 g · DRY END 5:44 (plan 5:45) · first crack 10:12 at BT 188 (plan 10:15) · development 1:30, 13 % '
+        '(plan 2:15) · DROP 11:42 at BT 204 (plan 12:30, at City) · loss 12.8 %')
+    assert outcome({'bean': 'B'}, {'drop_time': 702.0, 'fcs_time': None, 'loss_pct': None}) == 'DROP 11:42'
+    assert outcome({'bean': 'B', 'level': 1}, {'drop_time': 702.0}) == 'DROP 11:42 (plan at City)'
+    assert outcome(plan, {}) == ''
+    path = tmp_path / 'bean-plans.json'
+    path.write_text(json.dumps({'plans': [PLAN, {'bean': 'Other', 'lessons': [{'text': 'kept'}]}]}), encoding='utf-8-sig')
+    assert save_lesson(str(path), 'honduras pacavita  washed', {'date': '2026-12-03', 'roast': 'First roast', 'text': 'first', 'source': 'app'})
+    assert save_lesson(str(path), 'Honduras Pacavita Washed', {'date': '2026-12-03', 'roast': '', 'text': 'by hand ' + 'x' * 1000, 'source': 'agent'})
+    # weighed, and with its batch number now: the app's line for the roast takes the place of its earlier one
+    assert save_lesson(str(path), 'Honduras Pacavita Washed', {'date': '2026-12-03', 'roast': '#162', 'text': 'second', 'source': 'app'},
+        known_as='First roast')
+    assert save_lesson(str(path), 'Honduras Pacavita Washed', {'date': '2026-12-03', 'roast': '#162', 'text': 'third', 'source': 'app'})
+    plans = BeanPlans(str(path))
+    plans.refresh()
+    lessons = (plans.for_bean('Honduras Pacavita Washed') or {})['lessons']
+    assert [(lesson.get('source'), lesson['roast'], lesson['text'][:8]) for lesson in lessons] == [('agent', '', 'by hand '), ('app', '#162', 'third')]
+    assert len(lessons[0]['text']) == 400
+    assert (plans.for_bean('Other') or {})['lessons'] == [{'date': '', 'roast': '', 'text': 'kept'}] # the other plan is untouched
+    assert (plans.for_bean('Honduras Pacavita Washed') or {})['dry_time'] == 345 # and so is the rest of this one
+    assert not save_lesson(str(path), 'No Such Bean', {'text': 'x'})
+    assert not save_lesson(str(path), 'Other', {'text': '   '})
+    assert not save_lesson(str(tmp_path / 'missing.json'), 'Other', {'text': 'x'})
+    assert not [p for p in tmp_path.iterdir() if p.suffix == '.tmp']

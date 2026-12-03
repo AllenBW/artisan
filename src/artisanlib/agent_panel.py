@@ -8,8 +8,9 @@
 #   OpenAI-compatible    any service or local server that speaks the OpenAI chat completions API with tool calling,
 #                        at the address and with the model the operator gives.
 #
-# Either way the agent gets the same read-only tools as the MCP server (artisanlib/roast_tools.py): it can read the
-# roast and the history and add notes and tastings, but cannot change fan, drum, heat or marks.
+# Either way the agent gets the same tools as the MCP server (artisanlib/roast_tools.py): it can read the roast, the
+# history, the plans and the reviews, and add notes, tastings and lessons, but cannot change fan, drum, heat or marks,
+# nor a plan's targets.
 #
 # Where a key goes. A key is stored in the Windows Credential Manager (keyring) under the address it was entered
 # for, and is only ever sent to that address: the Anthropic connection always talks to https://api.anthropic.com,
@@ -91,8 +92,8 @@ data with the tools before answering; don't guess readings."""
 QUICK_PROMPTS: Final[list[tuple[str, str, str]]] = [
     ("How's it going?", 'How is the roast going? Compare with the background and matched roasts.', 'medium'),
     ('What next?', 'What should I watch for next, and when? Give me the numbers.', 'medium'),
-    ('Debrief', 'Debrief the last roast: what went well, what to change next time, and why. Use the matched roasts and '
-        'any tastings.', 'high'),
+    ('Debrief', 'Debrief the last roast against the plan of its bean (get_bean_plan) and the matched roasts and tastings: '
+        'what went well, what to change next time, and why. Then keep the conclusion with add_lesson.', 'high'),
     ('Dial in', 'Help me dial in my grind for the most recent roast I tasted, from the tasting log: what to change and '
         'whether the roast itself is the problem.', 'high'),
 ]
@@ -131,6 +132,14 @@ TOOL_PARAMS: Final[dict[str, tuple[str, dict[str, dict[str, Any]], list[str]]]] 
         'notes': {'type': 'string', 'description': 'Anything else the operator said.'}}, ['roast', 'method']),
     'add_roast_note': ('adding a note…', {
         'text': {'type': 'string', 'description': 'The note.'}}, ['text']),
+    'get_bean_plan': ('reading the plan for the bean…', {
+        'bean': {'type': 'string', 'description': 'The bean; empty for the bean on the roaster.'}}, []),
+    'add_lesson': ('keeping the lesson with the plan…', {
+        'text': {'type': 'string', 'description': 'What happened and what to do differently next time.'},
+        'bean': {'type': 'string', 'description': 'The bean; empty for the bean on the roaster.'}}, ['text']),
+    'list_reviews': ('looking up the reviews…', {}, []),
+    'get_review': ('reading a review…', {
+        'name': {'type': 'string', 'description': "The review's name or the roast's batch number."}}, ['name']),
 }
 
 
@@ -374,7 +383,15 @@ class AgentChat:
                     str(a.get('grinder', '')), str(a.get('grind', '')), float(a.get('dose_g', 0.0)), float(a.get('yield_g', 0.0)),
                     float(a.get('time_s', 0.0)), [str(d) for d in descriptors] if isinstance(descriptors, list) else None,
                     str(a.get('notes', ''))))
-            return t.add_roast_note(str(a['text']))
+            if name == 'add_roast_note':
+                return t.add_roast_note(str(a['text']))
+            if name == 'get_bean_plan':
+                return out(t.bean_plan(str(a.get('bean', ''))))
+            if name == 'add_lesson':
+                return t.add_lesson(str(a['text']), str(a.get('bean', '')))
+            if name == 'list_reviews':
+                return out(t.list_reviews())
+            return out(t.get_review(str(a['name'])))
         except Exception as e: # pylint: disable=broad-except
             return out({'error': f'{type(e).__name__}: {e}'}) # told to the model, which may try again
 
@@ -466,7 +483,41 @@ class AgentChat:
             """
             return t.add_roast_note(text)
 
-        return [get_live_roast, get_roast_curve, list_roasts, get_roast, compare_with_history, list_tastings, add_tasting, add_roast_note]
+        @beta_tool(description=d['get_bean_plan'])
+        def get_bean_plan(bean:str = '') -> str:
+            """
+            Args:
+                bean: The bean; empty for the bean on the roaster.
+            """
+            relay.status.emit('reading the plan for the bean…')
+            return out(t.bean_plan(bean))
+
+        @beta_tool(description=d['add_lesson'])
+        def add_lesson(text:str, bean:str = '') -> str:
+            """
+            Args:
+                text: What happened and what to do differently next time.
+                bean: The bean; empty for the bean on the roaster.
+            """
+            relay.status.emit('keeping the lesson with the plan…')
+            return t.add_lesson(text, bean)
+
+        @beta_tool(description=d['list_reviews'])
+        def list_reviews() -> str:
+            relay.status.emit('looking up the reviews…')
+            return out(t.list_reviews())
+
+        @beta_tool(description=d['get_review'])
+        def get_review(name:str) -> str:
+            """
+            Args:
+                name: The review's name or the roast's batch number.
+            """
+            relay.status.emit('reading a review…')
+            return out(t.get_review(name))
+
+        return [get_live_roast, get_roast_curve, list_roasts, get_roast, compare_with_history, list_tastings, add_tasting, add_roast_note,
+            get_bean_plan, add_lesson, list_reviews, get_review]
 
     @staticmethod
     def echo_content(content:list[Any]) -> list[Any]:

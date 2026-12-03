@@ -35,6 +35,7 @@ import os
 import html
 import time
 import bisect
+import datetime
 import logging
 import threading
 from typing import Final, Any, TYPE_CHECKING, override
@@ -45,8 +46,8 @@ from PyQt6.QtGui import QResizeEvent, QFont, QFontMetrics
 from PyQt6.QtWidgets import (QApplication, QFrame, QLabel, QPushButton, QVBoxLayout, QHBoxLayout, QGridLayout,
     QDialog, QComboBox, QLineEdit, QListWidget, QListWidgetItem, QSizePolicy, QButtonGroup)
 
-from artisanlib.bean_plans import (BeanPlans, default_path as bean_plans_path, describe as describe_plan, note as plan_note_text,
-    scaled as scaled_plan, summary as plan_summary)
+from artisanlib.bean_plans import (ACTION_ETA_SHOWN, BeanPlans, default_path as bean_plans_path, describe as describe_plan,
+    next_action, note as plan_note_text, outcome as plan_outcome, save_lesson, scaled as scaled_plan, summary as plan_summary)
 from artisanlib.element_lanes import ELEMENTS, ELEMENTS_EVENT_TYPE, ElementLanes, state_text
 from artisanlib.roast_history import RoastHistory, normalize_bean
 from artisanlib.roast_level import ROAST_LEVELS, ROAST_LEVEL_ETA_WARN, ROAST_LEVEL_ETA_SHOWN
@@ -204,6 +205,10 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
         self.elements:list[bool] = [True] * len(ELEMENTS)
         self.start_recorded = False # element state recorded at the start of the current recording
         self.plan_noted = False # the plan the roast was roasted to is in the notes of the current recording
+        self.actions_reached:dict[int, float] = {} # when each action of the plan (by its index) was first due in this roast
+        self.action_shown:tuple[str, str] = ('', '') # the action the guide last showed, and whether as next or now
+        self.action_flash_until = 0.0 # the guide blinks until then: an action's moment has come
+        self.outcome_saved:tuple[str, str] = ('', '') # the roast and the outcome text last added to the plan's lessons
         self.guide_html = '' # the guide's text as last shown: read by the assistant's tools from their own thread
         self.guide_basis = '' # what the guide's targets are from ('plan for 1800 g', 'vs #160', ...): shown in its caption
         self.plan_cache:tuple[Any, dict[str, Any]]|None = None # the plan scaled to the batch size, and what it was scaled for
@@ -617,11 +622,17 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
             self.last_flagon = qmc.flagon
             if qmc.flagon: # a new roast session: the elements are all switched on to preheat
                 self.set_elements([True] * len(ELEMENTS))
+            else: # the roast is over: what came of it goes to the plan's lessons, weighed or not
+                self.record_outcome()
         if qmc.flagstart != self.last_flagstart:
             self.last_flagstart = qmc.flagstart
             self.start_recorded = False
             self.plan_noted = False
             self.cooldown_announced = False
+            if qmc.flagstart:
+                self.actions_reached = {}
+                self.action_shown = ('', '')
+                self.outcome_saved = ('', '')
             if qmc.flagstart: # every recording starts with all three on, also a second one without OFF and ON in between
                 self.set_elements([True] * len(ELEMENTS))
         # the element state goes into the roast with its first reading, so that the lanes cover the whole recording
@@ -637,7 +648,8 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
         self.update_step_button()
         self.refresh_tiles()
         # the guide blinks for some seconds after a roast level alert, like the badge in the top row
-        flash = time.monotonic() < getattr(self.aw, 'roastLevelFlashUntil', 0.) and not bool(self.guide.property('flash'))
+        flash = (time.monotonic() < max(getattr(self.aw, 'roastLevelFlashUntil', 0.), self.action_flash_until)
+            and not bool(self.guide.property('flash')))
         text = self.guide_text()
         self.guide_html = text
         caption = 'GUIDE' + (f' · {self.guide_basis}' if self.guide_basis else '')
@@ -655,6 +667,64 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
                 if style is not None:
                     style.unpolish(w)
                     style.polish(w)
+
+    # What the plan says to do now or next, as the guide's second line ('' without a plan's actions): 'NOW: Right
+    # element off' in orange for a while from the moment an action is due (the guide blinks and Artisan's message line
+    # says it too), else 'Next: Right element off at BT 175 · in ~0:45'
+    def action_line(self, plan:dict[str, Any], t:float, bt:float|None, et:float|None, ror:float|None, dry:float|None, fcs:float|None,
+            eta_shown:float = ACTION_ETA_SHOWN) -> str:
+        actions = plan.get('actions')
+        if not actions:
+            return ''
+        state = next_action(actions, t, bt, et, ror, {'dry': dry, 'fcs': fcs}, self.actions_reached)
+        if state is None:
+            return ''
+        status, action, eta = state
+        if status == 'now':
+            if self.action_shown != (action['do'], 'now'):
+                self.action_flash_until = time.monotonic() + 8
+                self.aw.sendmessage(f"Plan: {action['do']} now ({action['at']})")
+            self.action_shown = (action['do'], 'now')
+            return f'<br><span style="color:{ATTENTION}"><b>NOW: {html.escape(action["do"])}</b></span>'
+        self.action_shown = (action['do'], 'next')
+        soon = eta is not None and eta <= eta_shown
+        style = f'color:{ATTENTION}' if eta is not None and eta <= 30 else ''
+        return (f'<br>Next: {html.escape(action["do"])} at {html.escape(action["at"])}'
+            + (f' · in <span style="{style}"><b>~{mmss(eta)}</b></span>' if soon else ''))
+
+    # What came of the roast goes into its plan's lessons, next to what the plan had: after the weigh-out (with the
+    # loss) and when the roaster goes OFF (a roast not weighed). Once per roast and outcome; a second one for the same
+    # roast replaces the first. The file is written off the GUI thread: the roast folder may be on a cloud drive
+    def record_outcome(self) -> None:
+        qmc = self.aw.qmc
+        try:
+            bean = str(qmc.beans or '').strip()
+            drop = self.mark_time(6)
+            if drop is None or self.plans.for_bean(bean) is None:
+                return
+            w_in, w_out = self.weight_in_g(), self.weight_out_g()
+            fcs = self.mark_time(2)
+            def bt_at(slot:int) -> float|None:
+                i = qmc.timeindex[slot]
+                return float(qmc.temp2[i]) if 0 < i < len(qmc.temp2) and qmc.temp2[i] != -1 else None
+            result = {'weight_in_g': w_in, 'dry_time': self.mark_time(1), 'fcs_time': fcs, 'fcs_bt': bt_at(2), 'drop_time': drop,
+                'drop_bt': bt_at(6), 'dev_time': drop - fcs if fcs is not None else None,
+                'dtr_pct': 100 * (drop - fcs) / drop if fcs is not None and drop > 0 else None,
+                'loss_pct': 100 * (w_in - w_out) / w_in if w_in > 0 and w_out > 0 else None}
+            batch = int(getattr(qmc, 'roastbatchnr', 0) or 0)
+            roast = f'#{batch}' if batch > 0 else ' '.join(str(qmc.title or '').split())[:40]
+            lesson = {'date': datetime.datetime.now(datetime.UTC).astimezone().date().isoformat(), 'roast': roast,
+                'text': plan_outcome(self.plan_for(bean, w_in), result), 'source': 'app'}
+            if not lesson['text'] or self.outcome_saved == (roast, lesson['text']):
+                return
+            earlier = self.outcome_saved[0]
+            self.outcome_saved = (roast, lesson['text'])
+            def save() -> None: # 'earlier': the roast may have got its batch number since its first outcome
+                if save_lesson(self.plans.path, bean, lesson, known_as=earlier):
+                    self.plans.refresh()
+            threading.Thread(target=save, daemon=True, name='bean-plan-lesson').start()
+        except Exception as e: # pylint: disable=broad-except
+            _log.exception(e)
 
     # the plan the roast was roasted to, as a line of the roast's notes ('[plan] ...'), once per roast
     def note_plan(self) -> None:
@@ -796,7 +866,7 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
             dtr_txt = f'<span style="color:{color}"><b>{dtr:.0f} %</b></span>' if color else f'<b>{dtr:.0f} %</b>'
             refdev, dev_from = target('dev_time')
             level = self.roast_level_text()
-            return (f'<b>Development</b> {mmss(dev)} · {dtr_txt}<br>'
+            return (f'<b>Development</b> {mmss(dev)} · {dtr_txt}{self.action_line(plan, t, bt, et, ror, dry, fcs)}<br>'
                 f'Drop window <b>{mmss(lo)}–{mmss(hi)}</b> ({dtr_min:.0f}–{dtr_max:.0f} %)'
                 + (f' · {dev_from}: {mmss(refdev)}' if refdev else '') + (f'<br>{level}' if level else ''))
         if dry is not None and t is not None:
@@ -805,12 +875,12 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
             if bt is not None and ror is not None and ror > 0.5 and fc_bt > bt:
                 secs = (fc_bt - bt) / ror * 60
                 style = 'color:#d9822b' if secs <= 60 else ''
-                eta = f'<br>First crack (~{fc_bt:.0f} °C) expected in <span style="{style}"><b>~{mmss(secs)}</b></span> at the current RoR'
+                eta = f'<br>First crack ~{fc_bt:.0f} °C in <span style="{style}"><b>~{mmss(secs)}</b></span>'
             if not eta: # first crack not marked though BT is past it: the roast level takes the line
                 level = self.roast_level_text()
                 eta = f'<br>{level}' if level else ''
             ref_fc, fc_from = target('fcs_time')
-            return (f'<b>Maillard</b> {mmss(t - dry)}{eta}'
+            return (f'<b>Maillard</b> {mmss(t - dry)}{self.action_line(plan, t, bt, et, ror, dry, None)}{eta}'
                 + (f'<br>{fc_from}: first crack at {mmss(ref_fc)}' if ref_fc else ''))
         if t is not None:
             ref_dry, dry_from = target('dry_time')
@@ -819,7 +889,8 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
             if bt is not None and bt_bg is not None:
                 delta = f' · BT {bt - bt_bg:+.0f} vs {bg_name}'
             cue = str(plan.get('cues', {}).get('drying', ''))
-            return (f'<b>Drying</b> {mmss(t)}{delta}'
+            # the countdown to an action only from two minutes ahead here: with it the line takes two, as the cue does
+            return (f'<b>Drying</b> {mmss(t)}{delta}{self.action_line(plan, t, bt, et, ror, None, None, eta_shown=120.)}'
                 + (f'<br>{dry_from}: DRY END at {mmss(ref_dry)}' if ref_dry else '')
                 + '<br>' + (html.escape(cue) if cue else 'Tap DRY END when the beans turn yellow and smell sweet.'))
         return f'<b>Recording</b>{setup}{bg_note}'
@@ -1184,4 +1255,5 @@ class WeighOutDialog(QDialog):
         qmc.weight = (qmc.weight[0], round(out / factor, 3), qmc.weight[2]) # the weight is an immutable tuple
         qmc.fileDirtySignal.emit()
         self.aw.sendmessage(f'Weight out {out:.0f} g')
+        self.assist.record_outcome()
         self.accept()

@@ -34,7 +34,7 @@ What it adds
   - a charge preset;
   - a roast setup that picks a matched background roast from past roasts;
   - a weigh-out keypad that subtracts the container and checks the weight loss.
-- **Guide.** Shows preheat readiness, phase times against the background roast, a first-crack ETA, live development time and ratio, and the cool-down after DROP.
+- **Guide.** Follows a per-bean roast plan: prompts what to do next and when ("NOW: Right element off"), and after the roast keeps what came of it with the plan. Shows preheat readiness, phase times against the background roast, a first-crack ETA, live development time and ratio, and the cool-down after DROP.
 - **Heating elements.** On/off buttons, logged as events and drawn as lanes on the graph.
 - **Roast level countdown.** Names the level reached (Half City to Full City) and counts down to the next one, or to a target level with alerts.
 - **Tasting and grind log.** Brew method, grind, dose, yield, time, a score and a development verdict, with *Start from last*.
