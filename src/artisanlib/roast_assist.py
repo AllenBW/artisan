@@ -32,6 +32,7 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 import os
+import re
 import html
 import time
 import bisect
@@ -77,6 +78,12 @@ MARK_LOCK_S: Final[float] = 6.0
 TARE_DEFAULT: Final[float] = 1246.0 # the FZ94 cooling container, until a weigh-out stores another weight
 ATTENTION: Final[str] = '#d9822b'
 GUIDE_ACCENT: Final[str] = '#3b8eea' # the guide's caption and edge: where to look for what to do next
+# The guide has a fixed height, and with a plan's action it may have more to say than fits. guide_text() marks what can
+# go: between SPARE_FIRST and SPARE_END what goes first (a reference time, the general cue), between SPARE_NEXT and
+# SPARE_END what goes if that is not enough. The phase, the action and the countdowns always stay
+SPARE_FIRST: Final[str] = '\x01'
+SPARE_NEXT: Final[str] = '\x03'
+SPARE_END: Final[str] = '\x02'
 UNIT_GRAMS: Final[dict[str, float]] = {'g': 1.0, 'kg': 1000.0, 'lb': 453.592, 'oz': 28.3495}
 
 
@@ -650,8 +657,9 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
         # the guide blinks for some seconds after a roast level alert, like the badge in the top row
         flash = (time.monotonic() < max(getattr(self.aw, 'roastLevelFlashUntil', 0.), self.action_flash_until)
             and not bool(self.guide.property('flash')))
-        text = self.guide_text()
-        self.guide_html = text
+        marked = self.guide_text()
+        self.guide_html = re.sub(f'[{SPARE_FIRST}{SPARE_NEXT}{SPARE_END}]', '', marked) # all of it, for the agent
+        text = self.fit_guide(marked)
         caption = 'GUIDE' + (f' · {self.guide_basis}' if self.guide_basis else '')
         if self.guide_caption.text() != caption:
             self.guide_caption.setText(self.guide_caption.fontMetrics().elidedText(caption, Qt.TextElideMode.ElideRight,
@@ -667,6 +675,20 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
                 if style is not None:
                     style.unpolish(w)
                     style.polish(w)
+
+    # The guide's text as it fits the guide's fixed height: all of it if it fits, else without what guide_text() marked
+    # as spare, in two steps. Measured on the label itself, at the width it has
+    def fit_guide(self, marked:str) -> str:
+        every = f'[{SPARE_FIRST}{SPARE_NEXT}{SPARE_END}]'
+        text = re.sub(every, '', marked)
+        if SPARE_END not in marked or self.guide.width() < 50:
+            return text
+        for spare in ('', SPARE_FIRST, f'{SPARE_FIRST}{SPARE_NEXT}'):
+            text = re.sub(every, '', re.sub(f'[{spare}][^{SPARE_END}]*{SPARE_END}', '', marked) if spare else marked)
+            self.guide.setText(text)
+            if self.guide.heightForWidth(self.guide.width()) <= self.guide.height():
+                break
+        return text
 
     # What the plan says to do now or next, as the guide's second line ('' without a plan's actions): 'NOW: Right
     # element off' in orange for a while from the moment an action is due (the guide blinks and Artisan's message line
@@ -689,7 +711,9 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
         self.action_shown = (action['do'], 'next')
         soon = eta is not None and eta <= eta_shown
         style = f'color:{ATTENTION}' if eta is not None and eta <= 30 else ''
-        return (f'<br>Next: {html.escape(action["do"])} at {html.escape(action["at"])}'
+        # with a countdown the line says when twice: where room is short, 'at BT 175' goes and the countdown stays
+        when = f' at {html.escape(action["at"])}'
+        return (f'<br>Next: {html.escape(action["do"])}' + (f'{SPARE_NEXT}{when}{SPARE_END}' if soon else when)
             + (f' · in <span style="{style}"><b>~{mmss(eta)}</b></span>' if soon else ''))
 
     # What came of the roast goes into its plan's lessons, next to what the plan had: after the weigh-out (with the
@@ -868,7 +892,7 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
             level = self.roast_level_text()
             return (f'<b>Development</b> {mmss(dev)} · {dtr_txt}{self.action_line(plan, t, bt, et, ror, dry, fcs)}<br>'
                 f'Drop window <b>{mmss(lo)}–{mmss(hi)}</b> ({dtr_min:.0f}–{dtr_max:.0f} %)'
-                + (f' · {dev_from}: {mmss(refdev)}' if refdev else '') + (f'<br>{level}' if level else ''))
+                + (f'{SPARE_FIRST} · {dev_from}: {mmss(refdev)}{SPARE_END}' if refdev else '') + (f'<br>{level}' if level else ''))
         if dry is not None and t is not None:
             fc_bt = target('fcs_bt')[0] or FC_BT_DEFAULT
             eta = ''
@@ -881,7 +905,7 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
                 eta = f'<br>{level}' if level else ''
             ref_fc, fc_from = target('fcs_time')
             return (f'<b>Maillard</b> {mmss(t - dry)}{self.action_line(plan, t, bt, et, ror, dry, None)}{eta}'
-                + (f'<br>{fc_from}: first crack at {mmss(ref_fc)}' if ref_fc else ''))
+                + (f'{SPARE_FIRST}<br>{fc_from}: first crack at {mmss(ref_fc)}{SPARE_END}' if ref_fc else ''))
         if t is not None:
             ref_dry, dry_from = target('dry_time')
             delta = ''
@@ -891,8 +915,8 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
             cue = str(plan.get('cues', {}).get('drying', ''))
             # the countdown to an action only from two minutes ahead here: with it the line takes two, as the cue does
             return (f'<b>Drying</b> {mmss(t)}{delta}{self.action_line(plan, t, bt, et, ror, None, None, eta_shown=120.)}'
-                + (f'<br>{dry_from}: DRY END at {mmss(ref_dry)}' if ref_dry else '')
-                + '<br>' + (html.escape(cue) if cue else 'Tap DRY END when the beans turn yellow and smell sweet.'))
+                + (f'{SPARE_NEXT}<br>{dry_from}: DRY END at {mmss(ref_dry)}{SPARE_END}' if ref_dry else '')
+                + SPARE_FIRST + '<br>' + (html.escape(cue) if cue else 'Tap DRY END when the beans turn yellow and smell sweet.') + SPARE_END)
         return f'<b>Recording</b>{setup}{bg_note}'
 
     # ---- roast setup
