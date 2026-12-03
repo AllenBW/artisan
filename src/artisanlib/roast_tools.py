@@ -1,7 +1,7 @@
 #
 # ABOUT
-# The roast tools Claude uses, shared by the MCP server (artisanlib/mcp_server.py) and the in-app Claude panel
-# (artisanlib/claude_panel.py): the live roast, its curve, past roasts, the comparison with matched roasts, the
+# The roast tools an agent uses, shared by the MCP server (artisanlib/mcp_server.py) and the in-app agent panel
+# (artisanlib/agent_panel.py): the live roast, its curve, past roasts, the comparison with matched roasts, the
 # tasting log, and notes.
 #
 # Read-only towards the machine: nothing here changes fan, drum, heat, marks or anything sent over MODBUS. The writes
@@ -298,7 +298,7 @@ class RoastTools:
             'method': method, 'grinder': ' '.join(grinder.split())[:FIELD_MAX], 'grind': g,
             'dose_g': dose_g or None, 'yield_g': yield_g or None, 'time_s': time_s or None,
             'score': score if 1 <= score <= 5 else None, 'development': development,
-            'descriptors': chosen, 'notes': ' '.join(notes.split())[:NOTE_MAX], 'source': 'claude',
+            'descriptors': chosen, 'notes': ' '.join(notes.split())[:NOTE_MAX], 'source': 'agent',
         })
         self.assist.relay_tasting(entry)
         return entry
@@ -327,7 +327,7 @@ class RoastTools:
         qmc.fileDirtySignal.emit()
 
 
-# tool descriptions shared by the MCP server and the Claude panel
+# tool descriptions shared by the MCP server and the agent panel
 DESCRIPTIONS: Final[dict[str, str]] = {
     'get_live_roast': 'The roast in progress (or the last one): state, temperatures, rate of rise, fan/drum settings, '
         'heating elements, marks, development time and ratio, events, the on-screen guide and notes.',

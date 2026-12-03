@@ -14,9 +14,9 @@ Windows setup and workflow-analysis tools for this fork.
 | `update.ps1` | Safe update of the roaster build. It builds a release from a commit outside OneDrive (`%LOCALAPPDATA%\artisan-fork\r\<commit>`, with its own environment) and runs the E2E tests on it (normal and with faults). Only if every check passes does it become what the **Artisan FZ94** desktop shortcut starts. `-Pull` releases the newest pushed commit, `-Rollback` goes back to the previous release, and `-Status` shows both. |
 | `setup-roast-archive.ps1` | Creates the private roast archive: a git repository (default `~\roast-archive`; a re-run keeps the archive already set up) holding every roast and the tasting log, pushed to a private GitHub repository. It also points the dev and roaster builds at it. |
 | `fix-settings.ps1` | Fixes the settings the original install had wrong: quantifier maximums to match the sliders (fan 120, drum 50), 2 s sampling, and Modbus read retries 1; in the dev profile it also keeps the sliders visible in every state. It defaults to the `Artisan` and `Artisan-Dev` profiles; pass `-Profiles Artisan-FZ94` for the roaster build. |
-| `mcp_probe.py` | Checks the Claude MCP server: lists its tools, shows the live state and calls the read tools; `--note` and `--tasting` also try the write tools. |
+| `mcp_probe.py` | Checks the MCP server an agent connects to: lists its tools, shows the live state and calls the read tools; `--note` and `--tasting` also try the write tools. |
 | `mypy_baseline.py` | Runs mypy (for Linux, as CI does) and fails only on errors not in `mypy-baseline.txt`: upstream Artisan isn't mypy-clean, so this is how new errors in our code show. `--update` rewrites the baseline after an upstream merge. |
-| `fake_claude_api.py` | A stand-in for the Claude API, used by the E2E test of the Claude panel (no key, no cost). |
+| `fake_claude_api.py` | A stand-in for the Claude API, used by the E2E test of the agent panel's Anthropic connection (no key, no cost). |
 | `session_frames.py` | Turns a recording into contact sheets, plus frames at every tap, mark or slider move. Events come from the interaction log and/or the roast's `.alog` file, so it works with the installed 3.1.0 too. |
 
 ## Recording a roast for analysis
@@ -62,13 +62,13 @@ View → **Touch Controls**. It's for the sliders actually used while roasting (
 | `ARTISAN_INTERACTION_LOG` | `1` writes the interaction log. |
 | `ARTISAN_MODBUS_TRACE` | `1` writes the Modbus trace. |
 | `ARTISAN_SESSION_DIR` | Where the logs and traces go (default `~/artisan-sessions`). |
-| `ARTISAN_MCP` | `1` starts the MCP server for Claude. |
+| `ARTISAN_MCP` | `1` starts the MCP server for an agent. |
 | `ARTISAN_ROAST_ARCHIVE` | The roast archive repository (overrides QSettings `RoastArchive/repo`). |
 | `ARTISAN_BUILD_INFO` | The build named in the message line at startup (set by `update.ps1`). |
 
 ## Roast assistant (touch panel)
 
-- **Guide** (top of the panel), updated every half second:
+- **Guide** (top of the panel, with a blue edge and a caption that says what its targets are from: `GUIDE · plan for 1800 g`, `GUIDE · vs #160`, `GUIDE · 45 roasts at 1200 g`), updated every half second:
   - preheat readiness against the charge ET (default 180 °C, with your median for this batch size)
   - phase times against the background roast
   - first-crack ETA from BT and rate of rise
@@ -82,15 +82,16 @@ View → **Touch Controls**. It's for the sliders actually used while roasting (
   - The graph shows one lane per element (L, C, R): a faint track across the graph with a red bar while the element is on, so a gap in the bar reads as off. The bars start with the recording, before CHARGE, and the open bar grows with the roast.
   - While recording the lanes run along the top of the graph. Afterwards Artisan writes the phase statistics there, so the lanes sit right below them, lined up with the phases bar. The bars are drawn behind the curves.
   - The Elements events aren't also drawn the way Artisan draws events (a step line of the number of elements on): the lanes say the same.
-  - Claude sees each element's on periods and total on time (`heating_elements` in get_live_roast and get_roast).
+  - The agent sees each element's on periods and total on time (`heating_elements` in get_live_roast and get_roast).
 - **BEAN / IN / OUT tiles:** always show the bean (and the background roast it's compared with), the green weight, and the roasted weight with the loss %. A tile with an orange border needs filling in (no bean or green weight, or not yet weighed after DROP).
-- **Charge:** one tap sets fan 120 and drum 50.
+- **Charge:** one tap starts fan and drum and sets them to 120 and 50.
 - **Roast setup** (tap BEAN or IN): name, bean, green weight, the roast level to drop at, and the background roast. The best match (same bean, ±10 % batch size, newest) is listed first; it comes from an index of the roast folder.
 - **Roast plans** (`bean-plans.json` in the roast folder): what to aim for with a bean before there's a roast of it to compare with.
   - A bean with a plan and no roast yet is listed first in the roast setup. Choosing it shows the plan, takes its roast level and (with no weight set) its batch size, and offers the plan's reference roast as the background.
   - The guide then uses the plan's charge ET, DRY END and first-crack times, first-crack BT, development time and drop window, shows the plan on a line before CHARGE, and shows the plan's cue for drying.
   - Once a roast of the same bean is the background, that roast's times take over; the plan still gives the charge ET, the drop window and the cue.
-  - Claude sees the plan as `bean_plan` in get_live_roast.
+  - **Other batch sizes:** a plan is written for one batch size (`weight_g`). For a batch more than 10 % off it, the DRY END and first-crack times are moved by what your roast history says of the two sizes (the ratio of their median times; with fewer than five roasts of either size, by the weight ratio to the power 0.55). The development time is kept, the plan's own drop window is dropped, and the guide's caption and the roast setup say the times were moved.
+  - The agent sees the plan as `bean_plan` in get_live_roast.
   - The format, with every field but `bean` optional (times as `m:ss` or seconds, `level` one of Half City, City, City+, Full City):
 
     ```json
@@ -126,9 +127,9 @@ Names the roast level reached so far (Half City, City, City+, Full City) and cou
 - **How fast:** BT rose at a median 11 °C/min when it crossed these limits, so a level lasts about 25 s.
 - **Other settings:** an **Offset** added to BT, and a share of ET or of one extra channel (e.g. the exhaust) blended in. Both are air temperatures and read above the beans, so they're best left at 0 %. *Restore Defaults* brings back the limits above.
 
-## Claude assistant (MCP server)
+## Agent access (MCP server)
 
-`run-dev.ps1` starts an MCP server on `http://127.0.0.1:8765/mcp` (`ARTISAN_MCP=1`, or View → Claude Assistant (MCP server); switching it off there takes effect at the next start and then holds, whatever the launcher sets; port: QSettings `Assistant/mcpPort`). It's **read-only towards the roaster**: Claude can follow the live roast, look up past roasts, compare against matched ones, and add notes to the roast, but it can't change fan, drum, heat or marks.
+`run-dev.ps1` starts an MCP server on `http://127.0.0.1:8765/mcp` (`ARTISAN_MCP=1`, or View → Agent access (MCP server); switching it off there takes effect at the next start and then holds, whatever the launcher sets; port: QSettings `Assistant/mcpPort`). It's **read-only towards the roaster**: Claude can follow the live roast, look up past roasts, compare against matched ones, and add notes to the roast, but it can't change fan, drum, heat or marks.
 
 - **Claude Code** (including this app's Code tab, opened on this repo): `.mcp.json` registers `artisan-roaster`; approve it when asked. Then ask, for example, "how is the roast going?" while roasting.
 - **Claude desktop chat:** add to `claude_desktop_config.json`:
@@ -149,17 +150,21 @@ Names the roast level reached so far (Half City, City, City+, Full City) and cou
 - **Start from last:** fills in the last brew of the same bean and method, so you only change what you changed.
 - **Header:** shows the roast's first crack, drop, development and loss next to earlier tastings. This lets the cup be checked against the roast decisions.
 
-Entries are appended to `tasting-log.jsonl` in the roast folder, so they travel with the roasts. Claude reads them (`list_tastings`) and can log a tasting you tell it (`add_tasting`).
+Entries are appended to `tasting-log.jsonl` in the roast folder, so they travel with the roasts. The agent reads them (`list_tastings`) and can log a tasting you tell it (`add_tasting`).
 
-## Claude panel (in the app)
+## Agent panel (in the app)
 
-**Ask Claude** on the touch panel (or View → Claude panel) opens a chat window that stays above the chart.
+**Ask agent** on the touch panel (or View → Agent panel) opens a chat window that stays above the chart. The agent is whichever model you plug in under **Agent settings**.
 - **Quick prompts:** *How's it going?*, *What next?*, *Debrief* and *Dial in*, plus a text field.
 - **Tools:** it uses the same read-only tools as the MCP server. It can read the roast, history and tastings, and add notes and tastings, but it can't change the roaster.
 - **Replies are text only:** a link in a reply does nothing when tapped and no image is loaded, because a reply is written from roast files and notes that anyone could have written. The assistant is told to treat what the tools return as data, not instructions.
 - **Limits on what it writes:** a note is at most 500 characters and a roast holds about 20,000 characters of notes; a tasting's descriptors are the dialog's own words.
-- **API key:** tap **API key** and paste a key from console.anthropic.com. It's stored in the Windows Credential Manager, not in Artisan's settings. `ANTHROPIC_API_KEY` overrides it. The key is only ever sent to `https://api.anthropic.com`: `ANTHROPIC_BASE_URL` is ignored (except by the end-to-end test, which has no real key).
-- **Model:** Claude Opus 5.5 with adaptive thinking.
+- **Agent settings:** the kind of connection, its address, its model and its API key.
+  - **Anthropic:** Claude, with a key from console.anthropic.com. It always talks to `https://api.anthropic.com` (`ANTHROPIC_BASE_URL` is ignored, except by the end-to-end test, which has no real key); `ANTHROPIC_API_KEY` overrides the stored key. The model is Claude Opus 5.5 unless you name another.
+  - **OpenAI-compatible:** any service or local server that speaks the OpenAI chat completions API with tool calling. Give its base address (as a rule ending in `/v1`) and a model it serves, for example `http://localhost:11434/v1` for a model running on this computer, which may need no key.
+  - **Where a key goes:** it's stored in the Windows Credential Manager under the address it was entered for, not in Artisan's settings, and is only ever sent to that address. The address must be `https://` (`http://` only for this computer), and a redirect to another address is refused rather than followed.
+  - Changing the agent starts a new conversation.
+- **With Claude:** adaptive thinking.
   - Effort: `medium` for questions during a roast, `high` for *Debrief* and *Dial in*. Change the default with QSettings `Assistant/effort`.
   - Server-side refusal fallbacks are on (`fallbacks: "default"`).
 - **Cost:** each question costs API usage on your account.

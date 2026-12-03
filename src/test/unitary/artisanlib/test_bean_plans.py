@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 
-from artisanlib.bean_plans import BeanPlans, CUE_MAX, clean, describe, level_index, seconds, summary
+from artisanlib.bean_plans import BeanPlans, CUE_MAX, clean, describe, level_index, scaled, seconds, summary
 
 PLAN = {
     'bean': 'Honduras  Pacavita Washed',
@@ -97,3 +97,35 @@ def test_plans_file(tmp_path:Path) -> None:
     path.unlink()
     plans.refresh()
     assert plans.beans() == []
+
+
+def test_scaled_to_another_batch_size() -> None:
+    plan = clean({**PLAN, 'dtr_min': 15, 'dtr_max': 20})
+    assert plan is not None
+    # about the plan's batch size, no batch size set, or a plan without one: the plan as written
+    assert scaled(plan, 1200) is plan
+    assert scaled(plan, 1300) is plan
+    assert scaled(plan, 0) is plan
+    no_size = clean({'bean': 'B', 'dry_time': '5:00'})
+    assert no_size is not None
+    assert scaled(no_size, 1800) is no_size
+    # by the roast history: the ratio of the median times of the two batch sizes
+    history = {1200.0: {'roasts': 45, 'dry_time': 307.0, 'fcs_time': 534.0}, 1800.0: {'roasts': 7, 'dry_time': 434.0, 'fcs_time': 774.0}}
+    big = scaled(plan, 1800, lambda w: history[w])
+    assert big is not plan
+    assert big['weight_g'] == 1800
+    assert big['scaled_from_g'] == 1200
+    assert big['dry_time'] == 490 # 345 s * 434 / 307, to 5 s
+    assert big['fcs_time'] == 760 # 525 s * 774 / 534, to 5 s
+    assert big['dev_time'] == 135 # the development time is kept
+    assert big['drop_time'] == 895
+    assert 'dtr_min' not in big and 'dtr_max' not in big # the drop window was for the plan's batch size
+    assert plan['dry_time'] == 345 and 'dtr_min' in plan # the plan itself is untouched
+    assert summary(big) == 'DRY 8:10 · FC 12:40 · drop 14:55 · City'
+    assert describe(big)[1].startswith("Plan: 1800 g (times moved from the plan's 1200 g) · charge at ET 195 · DRY END 8:10")
+    # too few roasts of one of the sizes, or no history: a power of the weight ratio
+    few = scaled(plan, 1800, lambda w: {**history[w], 'roasts': 3})
+    assert few['fcs_time'] == scaled(plan, 1800)['fcs_time'] == 655 # 525 s * 1.5 ** 0.55, to 5 s
+    assert scaled(plan, 875)['fcs_time'] == 440
+    # an absurd ratio from the history is held to between half and double
+    assert scaled(plan, 1800, lambda w: {'roasts': 9, 'dry_time': 3000.0 if w == 1800 else 10.0, 'fcs_time': None})['dry_time'] == 690

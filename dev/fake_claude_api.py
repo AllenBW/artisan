@@ -1,4 +1,4 @@
-"""A stand-in for the Claude Messages API, for the end-to-end test of the in-app Claude panel (no API key, no cost).
+"""A stand-in for the Claude Messages API, for the end-to-end test of the in-app agent panel's Anthropic connection (no API key, no cost).
 
 POST /v1/messages answers like the API does:
 - a turn whose last message is the user's question: two tool calls in one reply (get_live_roast, list_tastings)

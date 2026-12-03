@@ -45,7 +45,8 @@ from PyQt6.QtGui import QResizeEvent, QFont, QFontMetrics
 from PyQt6.QtWidgets import (QApplication, QFrame, QLabel, QPushButton, QVBoxLayout, QHBoxLayout, QGridLayout,
     QDialog, QComboBox, QLineEdit, QListWidget, QListWidgetItem, QSizePolicy, QButtonGroup)
 
-from artisanlib.bean_plans import BeanPlans, default_path as bean_plans_path, describe as describe_plan, summary as plan_summary
+from artisanlib.bean_plans import (BeanPlans, default_path as bean_plans_path, describe as describe_plan, scaled as scaled_plan,
+    summary as plan_summary)
 from artisanlib.element_lanes import ELEMENTS, ELEMENTS_EVENT_TYPE, ElementLanes, state_text
 from artisanlib.roast_history import RoastHistory, normalize_bean
 from artisanlib.roast_level import ROAST_LEVELS, ROAST_LEVEL_ETA_WARN, ROAST_LEVEL_ETA_SHOWN
@@ -74,6 +75,7 @@ MARK_STEPS: Final[list[tuple[int, str, str, str, str]]] = [
 MARK_LOCK_S: Final[float] = 6.0
 TARE_DEFAULT: Final[float] = 1246.0 # the FZ94 cooling container, until a weigh-out stores another weight
 ATTENTION: Final[str] = '#d9822b'
+GUIDE_ACCENT: Final[str] = '#3b8eea' # the guide's caption and edge: where to look for what to do next
 UNIT_GRAMS: Final[dict[str, float]] = {'g': 1.0, 'kg': 1000.0, 'lb': 453.592, 'oz': 28.3495}
 
 
@@ -147,15 +149,18 @@ class Tile(QPushButton):
 class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
     """Guide, element toggles, charge preset, roast setup, weigh-out and the tasting log for the touch panel."""
 
-    tastingAdded = pyqtSignal(object) # a tasting added from a worker thread (Claude), handled on the GUI thread
+    tastingAdded = pyqtSignal(object) # a tasting added from a worker thread (the agent), handled on the GUI thread
 
-    def __init__(self, aw:'ApplicationWindow', mm:float, set_fan:Callable[[int], None]|None, set_drum:Callable[[int], None]|None) -> None:
+    def __init__(self, aw:'ApplicationWindow', mm:float, set_fan:Callable[[int], None]|None, set_drum:Callable[[int], None]|None,
+            run_fan:Callable[[], None]|None = None, run_drum:Callable[[], None]|None = None) -> None:
         super().__init__()
         self.tastingAdded.connect(self.tasting_saved)
         self.aw = aw
         self.mm = mm
         self.set_fan = set_fan
         self.set_drum = set_drum
+        self.run_fan = run_fan
+        self.run_drum = run_drum
         s = QSettings()
         s.beginGroup('RoastAssist')
         self.charge_et = float(s.value('chargeET', 180.0, type=float))
@@ -172,6 +177,8 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
         self.elements:list[bool] = [True] * len(ELEMENTS)
         self.start_recorded = False # element state recorded at the start of the current recording
         self.guide_html = '' # the guide's text as last shown: read by the assistant's tools from their own thread
+        self.guide_basis = '' # what the guide's targets are from ('plan for 1800 g', 'vs #160', ...): shown in its caption
+        self.plan_cache:tuple[Any, dict[str, Any]]|None = None # the plan scaled to the batch size, and what it was scaled for
         self.cooldown_announced = False
         self.last_flagstart = False
         self.last_flagon = False
@@ -205,14 +212,32 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
         self.guide.setTextFormat(Qt.TextFormat.RichText)
         self.guide.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
         guide_px = int(h * 0.36)
-        self.guide.setStyleSheet(f'QLabel#assist_guide {{ font-size: {guide_px}px; padding: {int(mm)}px; border-radius: 8px;'
-            ' border: 1px solid rgba(128,128,128,0.35); background: rgba(128,128,128,0.10); }'
-            f' QLabel#assist_guide[flash="true"] {{ border: 1px solid {ATTENTION}; background: {ATTENTION}; color: white; }}')
+        # it says it is the guide, and what its targets are from: a caption in its top edge and a coloured left edge
+        # (in the first roast with a plan it was not clear where the guidance was, nor that the box of text was it)
+        caption_px = int(h * 0.24)
+        caption_font = QFont(self.guide.font())
+        caption_font.setPixelSize(caption_px)
+        caption_font.setBold(True)
+        caption_h = QFontMetrics(caption_font).lineSpacing()
+        edge = max(3, int(round(0.7 * mm)))
+        self.guide.setStyleSheet(f'QLabel#assist_guide {{ font-size: {guide_px}px; padding: {int(mm)}px; padding-top: {caption_h + int(mm)}px;'
+            f' padding-left: {int(mm) + edge}px; border-radius: 8px; border: 1px solid rgba(128,128,128,0.35);'
+            f' border-left: {edge}px solid {GUIDE_ACCENT}; background: rgba(128,128,128,0.10); }}'
+            f' QLabel#assist_guide[flash="true"] {{ border: 1px solid {ATTENTION}; border-left: {edge}px solid {ATTENTION};'
+            f' background: {ATTENTION}; color: white; }}'
+            f' QLabel#assist_guide_caption {{ font-size: {caption_px}px; font-weight: bold; color: {GUIDE_ACCENT}; padding: 0px;'
+            ' border: none; background: transparent; }'
+            ' QLabel#assist_guide[flash="true"] QLabel#assist_guide_caption { color: white; }')
+        self.guide_caption = QLabel('GUIDE', self.guide)
+        self.guide_caption.setObjectName('assist_guide_caption')
+        self.guide_caption.setTextFormat(Qt.TextFormat.PlainText) # it names roasts and beans: never as markup
+        self.guide_caption.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.guide_caption.move(int(mm) + 2 * edge, max(1, int(mm) // 2))
         # a fixed height: in roast #161 the guide grew from two lines to five and back, and the preset buttons under it
         # were up to 9 mm (nearly a button's height) from where they had been at their previous tap
         font = QFont(self.guide.font())
         font.setPixelSize(guide_px)
-        self.guide.setFixedHeight(GUIDE_LINES * QFontMetrics(font).lineSpacing() + 2 * int(mm) + 4)
+        self.guide.setFixedHeight(caption_h + GUIDE_LINES * QFontMetrics(font).lineSpacing() + 2 * int(mm) + 4)
 
         # the next roast mark as one large button (CHARGE, DRY END, FIRST CRACK, DROP, COOL END), placed by the touch
         # panel in the row under the top row; it replaces Artisan's row of small mark buttons under the graph
@@ -262,7 +287,7 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
         self.update_element_buttons()
 
         # the roast at a glance: bean, green weight and roasted weight tiles (tap to change), then the charge preset,
-        # the tasting log and Claude; two rows, to keep the panel short enough for the screen
+        # the tasting log and the agent; two rows, to keep the panel short enough for the screen
         actions = QGridLayout()
         self.bean_tile = Tile('assist_setup', 'BEAN', 'Roast setup: bean, green weight and background')
         self.bean_tile.clicked.connect(self.open_setup)
@@ -285,7 +310,7 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
         actions.addWidget(self.tasting_button, 1, 2)
         for column in range(4):
             actions.setColumnStretch(column, 1)
-        self.actions = actions # the Claude panel adds its button at (1, 3)
+        self.actions = actions # the agent panel adds its button at (1, 3)
 
         self.box = QFrame()
         self.box.setObjectName('assist_box')
@@ -293,7 +318,7 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
             QPushButton {{ min-height: {h}px; font-size: {int(h * 0.34)}px; border-radius: 6px;
                 border: 1px solid rgba(128,128,128,0.5); background: rgba(128,128,128,0.15); }}
             QPushButton:pressed {{ background: rgba(128,128,128,0.45); }}
-            QPushButton#assist_charge, QPushButton#assist_tasting, QPushButton#assist_claude {{
+            QPushButton#assist_charge, QPushButton#assist_tasting, QPushButton#assist_agent {{
                 font-size: {int(h * 0.27)}px; padding: 0px; }}
             QLabel[objectName$="_caption"] {{ font-size: {int(h * 0.22)}px; color: rgba(160,160,160,1); }}
             QLabel[objectName$="_value"] {{ font-size: {int(h * 0.36)}px; font-weight: bold; }}
@@ -356,11 +381,14 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
 
     # ---- charge preset
 
+    # fan and drum to their charge speeds, and running: in the first roast on 5.0.1 the button set the speeds of two
+    # stopped drives, which stayed stopped
     def charge_preset(self) -> None:
-        if self.set_fan is not None:
-            self.set_fan(self.charge_fan)
-        if self.set_drum is not None:
-            self.set_drum(self.charge_drum)
+        for run, set_speed, speed in ((self.run_fan, self.set_fan, self.charge_fan), (self.run_drum, self.set_drum, self.charge_drum)):
+            if run is not None:
+                run()
+            if set_speed is not None:
+                set_speed(speed)
 
     # ---- the next roast mark
 
@@ -577,15 +605,32 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
         flash = time.monotonic() < getattr(self.aw, 'roastLevelFlashUntil', 0.) and not bool(self.guide.property('flash'))
         text = self.guide_text()
         self.guide_html = text
+        caption = 'GUIDE' + (f' · {self.guide_basis}' if self.guide_basis else '')
+        if self.guide_caption.text() != caption:
+            self.guide_caption.setText(self.guide_caption.fontMetrics().elidedText(caption, Qt.TextElideMode.ElideRight,
+                max(self.guide.width() - 2 * self.guide_caption.x(), 40)))
+            self.guide_caption.adjustSize()
         if flash: # on the orange of the blink, orange text (the countdown itself) would vanish: it goes white
             text = text.replace(f'color:{ATTENTION}', 'color:#ffffff')
         self.guide.setText(text)
         if bool(self.guide.property('flash')) != flash:
             self.guide.setProperty('flash', flash)
-            style = self.guide.style()
-            if style is not None:
-                style.unpolish(self.guide)
-                style.polish(self.guide)
+            for w in (self.guide, self.guide_caption):
+                style = w.style()
+                if style is not None:
+                    style.unpolish(w)
+                    style.polish(w)
+
+    # the plan for the bean at the batch size set, {} if there is none: its times moved to that size by what the roast
+    # history says of the two sizes (kept until the bean, the weight, the plans or the history change)
+    def plan_for(self, bean:str, weight_g:float) -> dict[str, Any]:
+        plan = self.plans.for_bean(bean)
+        if plan is None:
+            return {}
+        key = (id(plan), weight_g, len(self.history.entries))
+        if self.plan_cache is None or self.plan_cache[0] != key:
+            self.plan_cache = (key, scaled_plan(plan, weight_g, self.history.batch_size_medians))
+        return self.plan_cache[1]
 
     def refresh_tiles(self) -> None:
         qmc = self.aw.qmc
@@ -605,7 +650,7 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
         bean = str(qmc.beans or '').strip()
         bg = self.background_entry()
         med = self.history.batch_size_medians(w) if w > 0 else {}
-        plan:dict[str, Any] = self.plans.for_bean(bean) or {} # empty: no plan for this bean
+        plan = self.plan_for(bean, w) # empty: no plan for this bean
         same_bean = bg is not None and normalize_bean(bg['bean']) == normalize_bean(bean)
         # the guide is rich text: names that come from roast files are escaped, so they can never be read as markup
         bg_name = html.escape(f"#{bg['name'].split(' ')[0]}") if bg else ''
@@ -626,6 +671,16 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
                 if isinstance(v, (int, float)) and not isinstance(v, bool):
                     return float(v), name
             return None, ''
+        # what the targets are from, for the guide's caption
+        if bg is not None and same_bean:
+            self.guide_basis = f"vs #{bg['name'].split(' ')[0]}"
+        elif plan:
+            self.guide_basis = (f"plan for {plan['weight_g']:.0f} g" if 'weight_g' in plan else 'plan') + (
+                f" (from {plan['scaled_from_g']:.0f} g)" if 'scaled_from_g' in plan else '')
+        elif bg is not None:
+            self.guide_basis = f"vs #{bg['name'].split(' ')[0]}"
+        else:
+            self.guide_basis = med_name
         # the plan on a line, until there is a roast of this bean to roast against
         plan_note = f'<br>Plan: {html.escape(plan_summary(plan))}' if plan and not same_bean and plan_summary(plan) else ''
         # bean and weights are on the tiles below; the guide only says what is missing
@@ -839,6 +894,7 @@ class RoastSetupDialog(QDialog):
         self.bean.currentTextChanged.connect(lambda _: self.update_backgrounds())
         self.bean.currentTextChanged.connect(lambda _: self.update_plan())
         self.weight.textChanged.connect(lambda _: self.update_backgrounds())
+        self.weight.textChanged.connect(lambda _: self.show_plan())
         # the roast level to drop at: the guide counts down to it, and an alert is given ahead of it and once it is reached
         self.targets = QButtonGroup(self)
         trow = QHBoxLayout()
@@ -884,8 +940,7 @@ class RoastSetupDialog(QDialog):
     # dialog opens, a target level set before is kept
     def update_plan(self, opening:bool = False) -> None:
         plan = self.assist.plans.for_bean(self.bean.currentText())
-        self.plan.setText('\n'.join(describe_plan(plan)) if plan is not None else '')
-        self.plan.setVisible(plan is not None and bool(self.plan.text()))
+        self.show_plan()
         if plan is None:
             return
         if 'level' in plan and not self.target_chosen and not (opening and self.aw.roastLevelTargetIndex() is not None):
@@ -894,6 +949,12 @@ class RoastSetupDialog(QDialog):
                 button.setChecked(True)
         if 'weight_g' in plan and self.weight_value() <= 0:
             self.set_weight(int(plan['weight_g']))
+
+    # the plan as it applies to the weight typed: its times are moved to another batch size than it was written for
+    def show_plan(self) -> None:
+        plan = self.assist.plan_for(self.bean.currentText(), self.weight_value())
+        self.plan.setText('\n'.join(describe_plan(plan)) if plan else '')
+        self.plan.setVisible(bool(self.plan.text()))
 
     def set_weight(self, v:int) -> None:
         self.weight.setText(str(v)) # updates the background list through textChanged

@@ -82,7 +82,7 @@ class Driver:
         self.step_started = 0.0
         self.charged_at: float | None = None
         self.failures: list[str] = []
-        self.claude_replies = 0
+        self.agent_replies = 0
         self.tasting_roast = ''
 
     # The driver presses ON and sends fan and drum commands, so it must only ever run against the simulator. The
@@ -383,7 +383,7 @@ class Driver:
                 visible = visible.intersected(root.rect())
                 if visible != r:
                     problems.append(f'{name(w)} clipped ({visible.height()} of {r.height()} px tall visible)')
-                if w.objectName().startswith(('touch_', 'assist_', 'tasting_', 'claude_', 'setup_', 'weigh_')) and r.height() < 8.5 * mm:
+                if w.objectName().startswith(('touch_', 'assist_', 'tasting_', 'agent_', 'setup_', 'weigh_')) and r.height() < 8.5 * mm:
                     problems.append(f'{name(w)} only {r.height() / mm:.1f} mm tall')
                 rects.append((w, r))
             for i, (a, ra) in enumerate(rects):
@@ -538,42 +538,42 @@ class Driver:
             self.check(float(aw.qmc.weight[1]) == 1024.0, f'weight out = reading - container ({aw.qmc.weight[1]})')
             tiles_check('after weigh-out', 'OUT · 14.7 % 1024 g', 'IN 1200 g', attention='')
 
-        # ---- Claude panel, against dev/fake_claude_api.py (ANTHROPIC_BASE_URL set by e2e-test.ps1)
+        # ---- agent panel (its Anthropic connection), against dev/fake_claude_api.py (ANTHROPIC_BASE_URL set by e2e-test.ps1)
         from PyQt6.QtWidgets import QTextBrowser
 
-        def claude_panel() -> QWidget | None:
-            return next((w for w in QApplication.topLevelWidgets() if w.objectName() == 'claude_panel' and w.isVisible()), None)
+        def agent_panel() -> QWidget | None:
+            return next((w for w in QApplication.topLevelWidgets() if w.objectName() == 'agent_panel' and w.isVisible()), None)
 
-        def claude_open() -> None:
-            self.tap(self.panel('assist_claude'), 'Ask Claude')
+        def agent_open() -> None:
+            self.tap(self.panel('assist_agent'), 'Ask agent')
             QApplication.processEvents()
-            panel = claude_panel()
-            self.check(panel is not None, 'Claude panel opens')
+            panel = agent_panel()
+            self.check(panel is not None, 'Agent panel opens')
             if panel is not None:
-                layout_check('Claude panel', panel)
+                layout_check('Agent panel', panel)
 
-        def claude_ask(index: int) -> None:
-            panel = claude_panel()
+        def agent_ask(index: int) -> None:
+            panel = agent_panel()
             if panel is None:
                 return
-            self.claude_replies = panel.findChild(QTextBrowser, 'claude_view').toPlainText().count('FAKE-CLAUDE reply')
-            self.tap(panel.findChild(QPushButton, f'claude_quick_{index}'), f'Claude quick prompt {index}')
+            self.agent_replies = panel.findChild(QTextBrowser, 'agent_view').toPlainText().count('FAKE-CLAUDE reply')
+            self.tap(panel.findChild(QPushButton, f'agent_quick_{index}'), f'Agent quick prompt {index}')
 
-        def claude_reply() -> bool:
-            panel = claude_panel()
-            text = panel.findChild(QTextBrowser, 'claude_view').toPlainText() if panel is not None else ''
-            if text.count('FAKE-CLAUDE reply') > self.claude_replies:
+        def agent_reply() -> bool:
+            panel = agent_panel()
+            text = panel.findChild(QTextBrowser, 'agent_view').toPlainText() if panel is not None else ''
+            if text.count('FAKE-CLAUDE reply') > self.agent_replies:
                 line = next(l for l in reversed(text.splitlines()) if 'FAKE-CLAUDE reply' in l)
-                self.record('claude_reply', text=line)
-                self.check('BT is None' not in line, f'Claude panel reply used the live roast tool ({line.strip()})')
+                self.record('agent_reply', text=line)
+                self.check('BT is None' not in line, f'Agent panel reply used the live roast tool ({line.strip()})')
                 return True
             if time.time() - self.step_started > 90: # the first reply includes loading the SDK
-                self.check(False, f'Claude panel replied (shows {text[-200:]!r})')
+                self.check(False, f'Agent panel replied (shows {text[-200:]!r})')
                 return True
             return False
 
-        def claude_close() -> None:
-            panel = claude_panel()
+        def agent_close() -> None:
+            panel = agent_panel()
             if panel is not None:
                 panel.close()
 
@@ -719,12 +719,12 @@ class Driver:
             ('guide drying', once(lambda: guide_check('drying', 'Drying', 'DRY END at'))),
             ('panel places drying', once(lambda: panel_places_check('while drying'))),
             ('fan 20', once(lambda: self.drag(aw.slider1, 'fan slider', 20))),
-            ('claude open', once(claude_open)),
-            ('claude ask 1', once(lambda: claude_ask(0))),
-            ('claude reply 1', claude_reply),
-            ('claude ask 2', once(lambda: claude_ask(1))), # a follow-up: the whole conversation goes with it
-            ('claude reply 2', claude_reply),
-            ('claude close', once(claude_close)),
+            ('agent open', once(agent_open)),
+            ('agent ask 1', once(lambda: agent_ask(0))),
+            ('agent reply 1', agent_reply),
+            ('agent ask 2', once(lambda: agent_ask(1))), # a follow-up: the whole conversation goes with it
+            ('agent reply 2', agent_reply),
+            ('agent close', once(agent_close)),
             ('to DRY', until_roast(DRY_AT)),
             ('DRY', once(lambda: mark_tap('DRY', 'DRY END', 1, double=True))),
             ('right element off', once(lambda: self.tap(self.panel('assist_element_R'), 'element R'))),

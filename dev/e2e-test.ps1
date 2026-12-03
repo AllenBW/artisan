@@ -117,13 +117,13 @@ $env:ARTISAN_INTERACTION_LOG = '1'
 $env:ARTISAN_MODBUS_TRACE = '1'
 $env:ARTISAN_MCP = '1'
 $env:ARTISAN_ROAST_ARCHIVE = $archive
-# the Claude panel talks to a stand-in for the Claude API (no key, no cost); it records every request
+# the agent panel's Anthropic connection talks to a stand-in for the Claude API (no key, no cost); it records every request
 $claudePort = $Port + 1
 $env:ANTHROPIC_BASE_URL = "http://127.0.0.1:$claudePort"
 $env:ANTHROPIC_API_KEY = 'e2e-test-key'
 $fakeClaude = Start-Process $py -ArgumentList @((Join-Path $repo 'dev\fake_claude_api.py'), '--port', $claudePort, '--log', (Join-Path $run 'claude-requests.jsonl')) `
     -PassThru -WindowStyle Hidden -RedirectStandardError (Join-Path $run 'fake-claude.log')
-# Claude's view: connect to the MCP server mid-roast, call the read tools and leave a note in the roast
+# an agent's view: connect to the MCP server mid-roast, call the read tools and leave a note in the roast
 $probeOut = Join-Path $run 'mcp-probe.json'
 $probeCmd = "Start-Sleep 75; & '$py' '$(Join-Path $repo 'dev\mcp_probe.py')' --url 'http://127.0.0.1:$mcpPort/mcp' --note 'probe note from e2e' --tasting 'probe tasting from e2e' --out '$probeOut'"
 $probe = Start-Process powershell -ArgumentList '-NoProfile', '-Command', $probeCmd -PassThru -WindowStyle Hidden

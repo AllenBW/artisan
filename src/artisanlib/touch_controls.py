@@ -380,8 +380,9 @@ class TouchControls(QObject): # pyright: ignore[reportGeneralTypeIssues]
         self.sections = [SliderSection(aw, config, step, mm) for config in DEFAULT_SECTIONS
             if config['slider'] < len(aw.eventslidervisibilities) and aw.eventslidervisibilities[config['slider']]]
         by_name = {s.name.lower(): s for s in self.sections}
-        self.assist = RoastAssist(aw, mm,
-            by_name['fan'].set_now if 'fan' in by_name else None, by_name['drum'].set_now if 'drum' in by_name else None)
+        fan, drum = by_name.get('fan'), by_name.get('drum')
+        self.assist = RoastAssist(aw, mm, fan.set_now if fan is not None else None, drum.set_now if drum is not None else None,
+            (lambda: fan.run('on')) if fan is not None else None, (lambda: drum.run('on')) if drum is not None else None)
         layout.addWidget(self.assist.guide)
         for s in self.sections:
             layout.addWidget(s)

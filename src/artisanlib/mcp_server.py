@@ -1,13 +1,13 @@
 #
 # ABOUT
-# Optional MCP server that lets Claude (Claude Code or the Claude desktop app, with the user's own Claude login)
+# Optional MCP server that lets an agent (any MCP client: Claude Code or the Claude desktop app, say, with the user's own login)
 # follow the live roast and look up past roasts and tastings, to guide and teach while roasting.
 #
 # It is read-only towards the machine: no tool changes fan, drum, heat, marks or anything sent over MODBUS.
 # The only writes are a note on the current roast and a tasting entry (artisanlib/roast_tools.py).
 #
 # Runs on its own thread with streamable HTTP, bound to 127.0.0.1 only (default port 8765, path /mcp).
-# Enabled with the environment variable ARTISAN_MCP=1 or View > Claude Assistant (MCP server).
+# Enabled with the environment variable ARTISAN_MCP=1 or View > Agent access (MCP server).
 # Requires the 'mcp' package (2.x); without it the menu entry says so and nothing else changes.
 
 # LICENSE
@@ -134,18 +134,18 @@ def install(aw:'ApplicationWindow', assist:'RoastAssist|None') -> None:
         enabled = bool(settings.value('Assistant/mcpEnabled', False, type=bool))
     else:
         enabled = os.environ.get('ARTISAN_MCP', '').strip() == '1'
-    action = QAction(QApplication.translate('Menu', 'Claude Assistant (MCP server)'), aw)
+    action = QAction(QApplication.translate('Menu', 'Agent access (MCP server)'), aw)
     action.setCheckable(True)
     def toggled(on:bool) -> None:
         QSettings().setValue('Assistant/mcpEnabled', on)
         if on:
             if server.start():
-                aw.sendmessage(f'Claude assistant: MCP server on http://127.0.0.1:{server.port}/mcp')
+                aw.sendmessage(f'Agent access: MCP server on http://127.0.0.1:{server.port}/mcp')
             else:
                 action.setChecked(False)
-                aw.sendmessage(f'Claude assistant not started: {server.error}')
+                aw.sendmessage(f'Agent access not started: {server.error}')
         else:
-            aw.sendmessage('Claude assistant: the MCP server stops when Artisan is restarted')
+            aw.sendmessage('Agent access: the MCP server stops when Artisan is restarted')
     action.toggled.connect(toggled)
     from artisanlib.touch_controls import add_menu_action
     add_menu_action(aw, action)

@@ -21,6 +21,11 @@
 # Only "bean" is required. The guide takes its targets from a background roast of the same bean if one is loaded,
 # else from the plan, else from the roasts of a similar batch size.
 #
+# A plan is written for one batch size ("weight_g"). For a batch more than 10 % off it, scaled() moves the DRY END
+# and first crack times by what the roast history says of the two sizes (the ratio of their median times), and
+# without enough roasts of both by a power of the weight ratio. The development time is kept: over 150 roasts on an
+# FZ94 it hardly moved with the batch size (2:18 at 875 g, 2:00 at 1800 g) while first crack went from 5:58 to 12:54.
+#
 # The file is read when Artisan starts and each time the roast setup opens, never while the guide runs: the roast
 # folder may be on a network or cloud drive.
 
@@ -43,6 +48,7 @@ import re
 import json
 import logging
 import threading
+from collections.abc import Callable
 from typing import Final, Any
 
 from artisanlib.roast_history import normalize_bean
@@ -56,6 +62,10 @@ BEAN_MAX: Final[int] = 80 # characters
 ABOUT_MAX: Final[int] = 200
 CUE_MAX: Final[int] = 70 # two lines of the guide
 PHASES: Final[tuple[str, ...]] = ('preheat', 'drying', 'maillard', 'development')
+SCALE_TOLERANCE: Final[float] = 0.10 # a batch within 10 % of the plan's batch size is roasted to the plan as written
+SCALE_MIN_ROASTS: Final[int] = 5 # roasts of a batch size needed for its median times to scale a plan
+SCALE_EXPONENT: Final[float] = 0.55 # else: time ~ weight ** this (least squares over the FZ94's roasts: 0.54 DRY END, 0.56 first crack)
+SCALED_TIMES: Final[tuple[str, ...]] = ('dry_time', 'fcs_time')
 TIMES: Final[tuple[str, ...]] = ('dry_time', 'fcs_time', 'dev_time')
 # number: (lowest, highest) value taken
 NUMBERS: Final[dict[str, tuple[float, float]]] = {'weight_g': (50, 100000), 'charge_et': (50, 600), 'fcs_bt': (100, 600),
@@ -132,6 +142,30 @@ def clean(raw:dict[str, Any]) -> dict[str, Any]|None:
     return plan
 
 
+def scaled(plan:dict[str, Any], weight_g:float, medians:Callable[[float], dict[str, Any]]|None = None) -> dict[str, Any]:
+    """The plan for a batch of weight_g: itself if it is written for about that size (or for none), else a copy with
+    the DRY END and first crack times moved to that size and 'scaled_from_g' set to the size it was written for.
+    medians(weight) gives the median 'dry_time' and 'fcs_time' of the 'roasts' of a batch size."""
+    base = plan.get('weight_g')
+    if not base or weight_g <= 0 or abs(weight_g - base) <= SCALE_TOLERANCE * base:
+        return plan
+    here, there = (medians(weight_g), medians(base)) if medians is not None else ({}, {})
+    enough = min(here.get('roasts') or 0, there.get('roasts') or 0) >= SCALE_MIN_ROASTS
+    out = dict(plan)
+    for key in SCALED_TIMES:
+        if key in plan:
+            a, b = here.get(key), there.get(key)
+            ratio = a / b if enough and a and b else (weight_g / base) ** SCALE_EXPONENT
+            out[key] = float(5 * round(plan[key] * min(max(ratio, 0.5), 2.0) / 5)) # to 5 s: it is an estimate
+    if 'fcs_time' in out and 'dev_time' in out:
+        out['drop_time'] = out['fcs_time'] + out['dev_time']
+    out.pop('dtr_min', None) # the drop window was chosen for the plan's batch size: the general one applies
+    out.pop('dtr_max', None)
+    out['weight_g'] = float(weight_g)
+    out['scaled_from_g'] = float(base)
+    return out
+
+
 def summary(plan:dict[str, Any]) -> str:
     """The plan on one line: 'DRY 5:45 · FC 8:45 · drop 11:00 · City'."""
     parts = [f'{label} {mmss(plan[key])}' for label, key in (('DRY', 'dry_time'), ('FC', 'fcs_time'), ('drop', 'drop_time')) if key in plan]
@@ -147,7 +181,7 @@ def describe(plan:dict[str, Any]) -> list[str]:
         lines.append(plan['about'])
     targets = []
     if 'weight_g' in plan:
-        targets.append(f"{plan['weight_g']:.0f} g")
+        targets.append(f"{plan['weight_g']:.0f} g" + (f" (times moved from the plan's {plan['scaled_from_g']:.0f} g)" if 'scaled_from_g' in plan else ''))
     if 'charge_et' in plan:
         targets.append(f"charge at ET {plan['charge_et']:.0f}")
     if 'dry_time' in plan:

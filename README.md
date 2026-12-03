@@ -9,7 +9,7 @@ Artisan Touch adds:
 - a roast screen made for a touch screen at the roaster;
 - a guide that reads the roast as it happens;
 - a record of what changed during the roast and how the coffee tasted;
-- Claude as an assistant that can read every roast but can't touch the roaster.
+- An agent (Claude, or any model you plug in) that can read every roast but can't touch the roaster.
 
 No change reaches the roaster until it has passed an end-to-end test against a simulated roaster, including a run where the simulator fails on purpose.
 
@@ -39,15 +39,15 @@ What it adds
 - **Roast level countdown.** Names the level reached (Half City to Full City) and counts down to the next one, or to a target level with alerts.
 - **Tasting and grind log.** Brew method, grind, dose, yield, time, a score and a development verdict, with *Start from last*.
 
-### Claude, read-only
+### An agent, read-only
 
-- **MCP server** (`http://127.0.0.1:8765/mcp`) and an in-app **Claude panel**. Claude can:
+- **MCP server** (`http://127.0.0.1:8765/mcp`) and an in-app **agent panel**. The agent can:
   - follow the live roast;
   - look up and compare past roasts and tastings;
   - add notes and tastings.
 
   It has no tool that changes fan, drum, heat or roast marks.
-- The panel uses your own Anthropic API key, stored in the Windows Credential Manager.
+- The panel talks to the model you choose with your own API key: Claude through the Anthropic API, or any OpenAI-compatible endpoint (a hosted service or a model running on your own computer). A key is stored in the Windows Credential Manager and only ever sent to the address it was entered for.
 
 ### Reliability
 
@@ -89,7 +89,7 @@ The end-to-end test takes over the screen for about five minutes per run. Run it
 Using it with another roaster
 -----------------------------
 
-**Works with any roaster Artisan supports.** The touch screen, the guide, the tasting log, Claude, the roast archive, the Modbus robustness and the capture tools all build on Artisan's own device setup.
+**Works with any roaster Artisan supports.** The touch screen, the guide, the tasting log, the agent, the roast archive, the Modbus robustness and the capture tools all build on Artisan's own device setup.
 
 **Tuned to the FZ94 EVO.** These parts need adapting for another machine:
 - **Simulator and end-to-end test:** the simulator speaks the FZ94's Modbus map (slave IDs and registers), and the test expects it.
