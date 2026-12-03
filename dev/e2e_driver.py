@@ -31,6 +31,30 @@ from pymodbus.client import ModbusTcpClient # noqa: E402
 
 # roast time (s) of the scripted actions, matching the simulator's curve (DRY 329 s, FCs 540 s, DROP 680 s)
 DRY_AT, FCS_AT, DROP_AT = 329, 540, 680
+
+# Keeps the test's Artisan above every other window. The screen is recorded and the recording is checked: with a
+# window left in front (a full-screen browser, on the first update run with the screen unlocked) the recording showed
+# only that window, and the update was refused. No focus is taken: the taps are Qt events sent to the widgets.
+# Returns whether the window is topmost (True where there is nothing to do: not Windows)
+def keep_on_top(window: QWidget) -> bool:
+    ok = True
+    if sys.platform == 'win32':
+        import ctypes
+        from ctypes import wintypes
+        user32 = ctypes.windll.user32
+        user32.GetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int]
+        user32.GetWindowLongPtrW.restype = ctypes.c_ssize_t
+        user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT]
+        user32.SetWindowPos.restype = wintypes.BOOL
+        hwnd = wintypes.HWND(int(window.winId()))
+        def topmost() -> bool:
+            return bool(user32.GetWindowLongPtrW(hwnd, -20) & 0x8) # GWL_EXSTYLE, WS_EX_TOPMOST
+        if not topmost():
+            user32.SetWindowPos(hwnd, wintypes.HWND(-1), 0, 0, 0, 0, 0x1 | 0x2 | 0x10) # HWND_TOPMOST; no size, move or activation
+        ok = topmost()
+    return ok
+
+
 PLAN_BEAN = 'E2E Plan Bean' # the bean of the roast plan e2e-test.ps1 writes for the run
 TARGET_LEVEL = 2 # the roast level to drop at, set in the roast setup: City+ (index into artisanlib.roast_level.ROAST_LEVELS)
 
@@ -769,6 +793,8 @@ class Driver:
 
     def tick(self) -> None:
         try:
+            if self.aw is not None:
+                keep_on_top(self.aw) # again with every tick: showing a window anew may drop it
             if self.aw is None:
                 for w in QApplication.topLevelWidgets():
                     if type(w).__name__ == 'ApplicationWindow' and w.isVisible():
@@ -786,6 +812,7 @@ class Driver:
                                 w.setGeometry(screen.availableGeometry())
                             w.showMaximized()
                             QApplication.processEvents()
+                        self.check(keep_on_top(w), "Artisan's window is kept above other windows (the screen is recorded)")
                         g = w.frameGeometry()
                         self.record('app_ready', settings=QApplication.applicationName(), speed=self.speed, maximized=self.maximize,
                             window=[g.x(), g.y(), g.width(), g.height()], faults=self.faults)
