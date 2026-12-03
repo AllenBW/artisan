@@ -32,12 +32,12 @@ import sys
 import logging
 from typing import override, Final, Any, TYPE_CHECKING
 
-from PyQt6.QtCore import Qt, QObject, QEvent, QTimer, QSettings, pyqtSignal
-from PyQt6.QtGui import QAction
+from PyQt6.QtCore import Qt, QObject, QEvent, QTimer, QSettings, QRectF, QPointF, pyqtSignal
+from PyQt6.QtGui import QAction, QColor, QPainter, QPen, QPaintEvent, QPalette
 from PyQt6.QtWidgets import (QApplication, QWidget, QFrame, QLabel, QPushButton, QVBoxLayout, QHBoxLayout, QGridLayout,
     QBoxLayout, QSizePolicy, QMessageBox, QScrollArea, QToolButton)
 
-from artisanlib.roast_assist import RoastAssist
+from artisanlib.roast_assist import RoastAssist, raised
 
 if TYPE_CHECKING:
     from artisanlib.main import ApplicationWindow # pylint: disable=unused-import
@@ -56,7 +56,23 @@ DEFAULT_STEP: Final[int] = 5
 COMMIT_DELAY_MS: Final[int] = 700 # -/+ taps within this time are combined into one command and one event
 CONFIRM_TIMEOUT_MS: Final[int] = 3000 # a write not confirmed within this time is shown as not confirmed
 TASKBAR_PX: Final[int] = 48 # height of the Windows 11 taskbar that an auto-hidden taskbar shows over the window
-PRESET_VERSION: Final[int] = 1 # bump to offer the display preset again on existing profiles
+# bump to offer the display preset again on existing profiles. 2: line colours that can be told apart, a dashed
+# background roast, Artisan's own legend off (the legend row names the lines)
+PRESET_VERSION: Final[int] = 2
+# The lines' colours of the display preset, by what the line is: (on a dark graph, on a light graph). Six colours that
+# can be told apart pairwise, also with a red or green colour vision deficiency: each set was searched for and passes,
+# for all 15 pairs, a colour difference of at least 8 (OKLab x 100) under simulated protanopia and deuteranopia and of
+# at least 15 with full colour vision, a lightness within the band for its surface and a contrast of 3:1 against it.
+# Before, on the FZ94 profile, BT, the background's BT, the exhaust temperature and the fan's steps were four reds,
+# and the rate of rise, the background's rate of rise and the drum's steps three blues
+LINE_COLORS: Final[dict[str, tuple[str, str]]] = {
+    'bt': ('#c6706b', '#923002'), # red: the beans
+    'et': ('#148922', '#49a478'), # green: the air
+    'deltabt': ('#a49807', '#ee560c'), # the rate of rise
+    'extra': ('#c338c3', '#b16cd9'), # the first extra curve (the exhaust temperature on the FZ94)
+    'fan': ('#0c7cf4', '#0b3ed2'),
+    'drum': ('#19a9b0', '#8a0c8b'),
+}
 # bump to apply new layout defaults (apply_layout_defaults) on existing profiles, each once. 1: sliders hidden, as the
 # panel's presets and -/+ set fan and drum, and the readings in the row under the top row. 2: the background roast's
 # fan/drum event lines off (its curves and marks stay)
@@ -127,23 +143,10 @@ class SliderSection(QFrame):
         key = self.name.lower()
         self.setObjectName(f'touch_{key}')
 
-        color = self.event_color()
         button_h = int(round(10 * mm)) # at least 10 mm tall for reliable finger taps
-        self.setStyleSheet(f"""
-            QFrame#touch_{key} {{ border: 1px solid rgba(128,128,128,0.35); border-radius: 8px; }}
-            QFrame#touch_{key}[problem="true"] {{ border: 2px solid #e05a5a; }}
-            QLabel#touch_{key}_title {{ font-size: {int(button_h * 0.42)}px; font-weight: bold; color: {color}; }}
-            QLabel#touch_{key}_value {{ font-size: {int(button_h * 1.0)}px; font-weight: bold; }}
-            QLabel#touch_{key}_actual {{ font-size: {int(button_h * 0.32)}px; color: rgba(160,160,160,1); }}
-            QLabel#touch_{key}_actual[problem="true"] {{ color: #e05a5a; font-weight: bold; }}
-            QPushButton {{ min-height: {button_h}px; font-size: {int(button_h * 0.36)}px; border-radius: 6px;
-                border: 1px solid rgba(128,128,128,0.5); background: rgba(128,128,128,0.15); }}
-            QPushButton:pressed {{ background: rgba(128,128,128,0.45); }}
-            QPushButton:disabled {{ color: rgba(128,128,128,0.6); }}
-            QPushButton[active="true"] {{ background: {color}; color: white; border-color: {color}; }}
-            QPushButton#touch_{key}_on {{ background: rgba(40,160,70,0.85); color: white; }}
-            QPushButton#touch_{key}_off {{ background: rgba(110,110,110,0.6); color: white; }}
-            """)
+        self.button_h = button_h
+        self.style_color = ''
+        self.apply_style()
 
         self.title = QLabel(self.name.upper())
         self.title.setObjectName(f'touch_{key}_title')
@@ -202,6 +205,29 @@ class SliderSection(QFrame):
         layout.addLayout(value_row)
         layout.addWidget(self.actual)
         layout.addLayout(presets)
+
+    # the section in the colour of its line on the graph (again after the display preset changed that colour). The
+    # buttons are raised; the value set and the value read back are flat text
+    def apply_style(self) -> None:
+        color = self.event_color()
+        if color == self.style_color:
+            return
+        self.style_color = color
+        key, button_h = self.name.lower(), self.button_h
+        self.setStyleSheet(f"""
+            QFrame#touch_{key} {{ border: 1px solid rgba(128,128,128,0.35); border-radius: 8px; }}
+            QFrame#touch_{key}[problem="true"] {{ border: 2px solid #e05a5a; }}
+            QLabel#touch_{key}_title {{ font-size: {int(button_h * 0.42)}px; font-weight: bold; color: {color}; }}
+            QLabel#touch_{key}_value {{ font-size: {int(button_h * 1.0)}px; font-weight: bold; }}
+            QLabel#touch_{key}_actual {{ font-size: {int(button_h * 0.32)}px; color: rgba(160,160,160,1); }}
+            QLabel#touch_{key}_actual[problem="true"] {{ color: #e05a5a; font-weight: bold; }}
+            QPushButton {{ min-height: {button_h}px; font-size: {int(button_h * 0.36)}px; border-radius: 6px; }}
+            """ + raised() + f"""
+            QPushButton:disabled {{ color: rgba(128,128,128,0.6); }}
+            QPushButton[active="true"] {{ background: {color}; color: white; border-color: {color}; }}
+            QPushButton#touch_{key}_on {{ background: rgba(40,160,70,0.85); color: white; }}
+            QPushButton#touch_{key}_off {{ background: rgba(110,110,110,0.6); color: white; }}
+            """)
 
     def event_color(self) -> str:
         try:
@@ -330,9 +356,12 @@ class SliderSection(QFrame):
         elif self.sending:
             text = 'sending…'
         else:
+            # the value read back, while it is not the value set (the drive ramps, or does not follow): shown under
+            # the same number it said the same thing twice
             actual = self.actual_value()
-            text = f'actual {actual:.1f}' if actual is not None and self.aw.qmc.flagon else ''
+            text = f'actual {actual:.1f}' if actual is not None and self.aw.qmc.flagon and abs(actual - shown) >= 1 else ''
         self.actual.setText(text)
+        self.apply_style()
         self.set_property(self.actual, 'problem', 'true' if self.problem else 'false')
         self.set_property(self, 'problem', 'true' if self.problem else 'false')
         for v, b in self.preset_buttons.items():
@@ -455,7 +484,12 @@ class TouchControls(QObject): # pyright: ignore[reportGeneralTypeIssues]
         row.addWidget(self.assist.elements_bar, 0, Qt.AlignmentFlag.AlignVCenter)
         row.addSpacing(int(round(6 * mm)))
         row.addWidget(self.assist.step_button, 0, Qt.AlignmentFlag.AlignVCenter) # fixed width: the readings never move
-        row.addStretch(1)
+        # what each line on the graph is, in the room between the mark button and the readings; it takes what is
+        # left and asks for none
+        self.legend = GraphLegend(mm)
+        row.addSpacing(int(round(3 * mm)))
+        row.addWidget(self.legend, 1)
+        row.addSpacing(int(round(3 * mm)))
         # Artisan's LCD column turned on its side: the same LCDs, updated and clickable (curve on/off, tare) as before
         lcds = aw.lcdFrame.layout()
         if isinstance(lcds, QBoxLayout):
@@ -549,12 +583,48 @@ class TouchControls(QObject): # pyright: ignore[reportGeneralTypeIssues]
                 if frame.isVisible() and aw.qmc.device_name_subst(name).strip().lower() in names:
                     frame.setVisible(False)
 
+    # the lines drawn on the graph, as the legend names them: (how the line looks, its colour, what it is). The
+    # curves first, then the background roast's (dashed), the fan's and the drum's steps and the elements' bars
+    def legend_items(self) -> list[tuple[str, str, str]]:
+        aw, qmc = self.aw, self.aw.qmc
+        items:list[tuple[str, str, str]] = []
+        try:
+            if qmc.BTcurve:
+                items.append(('thick', str(qmc.palette['bt']), 'BT beans'))
+            if qmc.ETcurve:
+                items.append(('solid', str(qmc.palette['et']), 'ET air'))
+            if qmc.DeltaBTflag:
+                items.append(('solid', str(qmc.palette['deltabt']), 'ΔBT rise/min'))
+            if qmc.DeltaETflag:
+                items.append(('solid', str(qmc.palette['deltaet']), 'ΔET rise/min'))
+            for i in range(len(qmc.extradevices)):
+                for shown, colors, names in ((aw.extraCurveVisibility1, qmc.extradevicecolor1, qmc.extraname1),
+                        (aw.extraCurveVisibility2, qmc.extradevicecolor2, qmc.extraname2)):
+                    if i < len(shown) and shown[i] and i < len(colors) and i < len(names):
+                        items.append(('thin', str(colors[i]), qmc.device_name_subst(names[i]).strip()))
+            if qmc.background and qmc.backgroundpath:
+                bg = self.assist.background_entry()
+                name = f"#{bg['name'].split(' ')[0]}" if bg is not None else 'Background'
+                if qmc.backgroundBTcurve:
+                    items.append(('dashed', str(qmc.backgroundbtcolor), f'{name} BT'))
+                if qmc.backgroundETcurve:
+                    items.append(('dashed', str(qmc.backgroundmetcolor), f'{name} ET'))
+            for s in self.sections:
+                if s.n < len(qmc.showEtypes) and qmc.showEtypes[s.n]:
+                    items.append(('step', s.event_color(), s.name))
+            if self.assist.elements_bar.isVisible():
+                items.append(('bar', '#e05a3c', 'Element on'))
+        except Exception as e: # pylint: disable=broad-except
+            _log.debug(e)
+        return items
+
     def refresh(self) -> None:
         self.ensure_menu()
         self.keep_toolbar_compact()
         self.roast_toolbar()
         self.hide_duplicate_readings()
         self.fit_strip()
+        self.legend.set_items(self.legend_items())
         self.assist.refresh() # also records the element state at CHARGE when the panel is hidden
         if self.panel.isVisible():
             for s in self.sections:
@@ -671,7 +741,8 @@ class TouchControls(QObject): # pyright: ignore[reportGeneralTypeIssues]
         box.setObjectName('touchPresetPrompt')
         box.setWindowTitle(QApplication.translate('Message', 'Roast screen display preset'))
         box.setText(QApplication.translate('Message', 'Apply the roast screen display preset?\n\n'
-            'Thicker BT/ET/RoR curves, temperature axis 50-240 °C, 15 minute time axis, and fan/drum sliders in steps of 5. '
+            'Thicker BT/ET/RoR curves in colours that can be told apart, the background roast dashed, temperature axis '
+            '50-240 °C, 15 minute time axis, and fan/drum sliders in steps of 5. '
             'It can be applied later from View > Roast Screen Display Preset.'))
         box.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
         def answered(result:int) -> None:
@@ -681,10 +752,33 @@ class TouchControls(QObject): # pyright: ignore[reportGeneralTypeIssues]
         box.finished.connect(answered)
         box.open()
 
+    # the lines in colours that can be told apart (LINE_COLORS), each with the same colour wherever it shows: its
+    # curve, the background roast's curve of the same kind (dashed, and less faint than before), its reading's LCD, and
+    # for fan and drum the steps on the graph and their section in the panel
+    def apply_line_colors(self) -> None:
+        aw, qmc = self.aw, self.aw.qmc
+        dark = QColor(str(qmc.palette.get('background', '#ffffff'))).lightnessF() < 0.5
+        color = {role: pair[0 if dark else 1] for role, pair in LINE_COLORS.items()}
+        qmc.palette['bt'] = qmc.backgroundbtcolor = color['bt']
+        qmc.palette['et'] = qmc.backgroundmetcolor = color['et']
+        qmc.palette['deltabt'] = qmc.backgrounddeltabtcolor = color['deltabt']
+        qmc.BTbacklinestyle = qmc.ETbacklinestyle = '--'
+        qmc.backgroundalpha = max(float(qmc.backgroundalpha), 0.6)
+        if qmc.extradevicecolor1:
+            qmc.extradevicecolor1[0] = color['extra']
+        for s in self.sections:
+            if s.name.lower() in color and s.n < len(qmc.EvalueColor):
+                qmc.EvalueColor[s.n] = color[s.name.lower()]
+        for tag in ('bt', 'et'):
+            aw.lcdpaletteB[tag], aw.lcdpaletteF[tag] = color[tag], '#ffffff'
+        aw.updateLCDcolors()
+        qmc.legendloc = 0 # Artisan's own legend, shown over the graph after a roast: the legend row names the lines
+
     # thicker main curves, temperature and time axes fitted to this machine's roasts, sliders snapping to the step
     def apply_display_preset(self) -> None:
         qmc = self.aw.qmc
         try:
+            self.apply_line_colors()
             qmc.BTlinewidth = 4.0
             qmc.ETlinewidth = 3.0
             qmc.BTdeltalinewidth = 2.5
@@ -701,6 +795,65 @@ class TouchControls(QObject): # pyright: ignore[reportGeneralTypeIssues]
             self.aw.sendmessage(QApplication.translate('Message', 'Roast screen display preset applied'))
         except Exception as e: # pylint: disable=broad-except
             _log.exception(e)
+
+
+class GraphLegend(QWidget):
+    """What each line on the graph is: a sample of the line as it is drawn (thick, thin, dashed, stepped, a bar) in its
+    colour, and its name in the text colour. Painted in two rows over the width it is given; a name that does not fit
+    is cut short."""
+
+    def __init__(self, mm:float) -> None:
+        super().__init__()
+        self.setObjectName('graph_legend')
+        self.items:list[tuple[str, str, str]] = []
+        font = self.font()
+        font.setPixelSize(max(9, int(round(9 * mm * 0.24))))
+        self.setFont(font)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.setFixedHeight(2 * self.fontMetrics().lineSpacing() + 4)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+
+    def set_items(self, items:list[tuple[str, str, str]]) -> None:
+        if items != self.items:
+            self.items = items
+            self.setToolTip(', '.join(name for _, _, name in items))
+            self.update()
+
+    def labels(self) -> list[str]:
+        return [name for _, _, name in self.items]
+
+    @override
+    def paintEvent(self, a0:QPaintEvent|None) -> None: # pylint: disable=invalid-name,unused-argument
+        if not self.items:
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        metrics = self.fontMetrics()
+        line_h = metrics.lineSpacing()
+        columns = (len(self.items) + 1) // 2
+        column_w = self.width() / columns
+        sample_w = min(1.8 * line_h, 0.3 * column_w)
+        text_color = self.palette().color(QPalette.ColorRole.WindowText)
+        for i, (kind, color, name) in enumerate(self.items):
+            x, y = (i % columns) * column_w, 2 + (i // columns) * line_h
+            mid = y + line_h / 2
+            pen = QPen(QColor(color))
+            pen.setWidthF({'thick': 4.0, 'solid': 2.5, 'thin': 1.5, 'dashed': 2.0, 'step': 2.0, 'bar': line_h * 0.55}.get(kind, 2.0))
+            if kind == 'dashed':
+                pen.setStyle(Qt.PenStyle.DashLine)
+            if kind == 'bar':
+                pen.setCapStyle(Qt.PenCapStyle.FlatCap)
+            painter.setPen(pen)
+            if kind == 'step':
+                low, high, half = mid + line_h * 0.22, mid - line_h * 0.22, x + sample_w / 2
+                painter.drawPolyline([QPointF(x, low), QPointF(half, low), QPointF(half, high), QPointF(x + sample_w, high)])
+            else:
+                painter.drawLine(QPointF(x, mid), QPointF(x + sample_w, mid))
+            painter.setPen(text_color)
+            text_w = max(0.0, column_w - sample_w - 10)
+            painter.drawText(QRectF(x + sample_w + 5, y, text_w, line_h), int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft),
+                metrics.elidedText(name, Qt.TextElideMode.ElideRight, int(text_w)))
+        painter.end()
 
 
 def install(aw:'ApplicationWindow') -> None:

@@ -79,6 +79,17 @@ GUIDE_ACCENT: Final[str] = '#3b8eea' # the guide's caption and edge: where to lo
 UNIT_GRAMS: Final[dict[str, float]] = {'g': 1.0, 'kg': 1000.0, 'lb': 453.592, 'oz': 28.3495}
 
 
+# What can be pressed looks raised: a light edge above and left, a dark one below and right, lighter at the top than at
+# the bottom, and the other way round while pressed. What only shows a value (the guide, a reading, a set value) is
+# flat and has no edge. The edges are one pixel, as the plain border before: no button changes its size
+def raised(selector:str = 'QPushButton') -> str:
+    return (f' {selector} {{ border: 1px solid rgba(128,128,128,0.55); border-top-color: rgba(255,255,255,0.50);'
+        ' border-left-color: rgba(255,255,255,0.32); border-bottom-color: rgba(0,0,0,0.70); border-right-color: rgba(0,0,0,0.55);'
+        ' background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 rgba(170,170,170,0.36), stop:1 rgba(110,110,110,0.14)); }'
+        f' {selector}:pressed {{ border-top-color: rgba(0,0,0,0.70); border-left-color: rgba(0,0,0,0.55);'
+        ' border-bottom-color: rgba(255,255,255,0.45); border-right-color: rgba(255,255,255,0.30); background: rgba(128,128,128,0.50); }')
+
+
 def grams_per_unit(unit:Any) -> float:
     return UNIT_GRAMS.get(str(unit).lower(), 1.0)
 
@@ -120,6 +131,11 @@ class Tile(QPushButton):
         layout.setSpacing(0)
         layout.addWidget(self.caption)
         layout.addWidget(self.value)
+        # a tile shows a value and opens a dialog: the mark in its corner says the second
+        self.opens = QLabel('›', self)
+        self.opens.setObjectName(f'{name}_opens')
+        self.opens.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.opens.adjustSize()
 
     def show_values(self, caption:str, value:str, attention:bool = False) -> None:
         if self.caption.text() != caption:
@@ -144,6 +160,8 @@ class Tile(QPushButton):
     def resizeEvent(self, a0:QResizeEvent|None) -> None: # pylint: disable=invalid-name
         super().resizeEvent(a0)
         self.elide()
+        self.opens.adjustSize()
+        self.opens.move(self.width() - self.opens.width() - 5, 1)
 
 
 class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
@@ -221,9 +239,9 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
         caption_h = QFontMetrics(caption_font).lineSpacing()
         edge = max(3, int(round(0.7 * mm)))
         self.guide.setStyleSheet(f'QLabel#assist_guide {{ font-size: {guide_px}px; padding: {int(mm)}px; padding-top: {caption_h + int(mm)}px;'
-            f' padding-left: {int(mm) + edge}px; border-radius: 8px; border: 1px solid rgba(128,128,128,0.35);'
+            f' padding-left: {int(mm) + edge}px; border-radius: 0px; border: none;'
             f' border-left: {edge}px solid {GUIDE_ACCENT}; background: rgba(128,128,128,0.10); }}'
-            f' QLabel#assist_guide[flash="true"] {{ border: 1px solid {ATTENTION}; border-left: {edge}px solid {ATTENTION};'
+            f' QLabel#assist_guide[flash="true"] {{ border: none; border-left: {edge}px solid {ATTENTION};'
             f' background: {ATTENTION}; color: white; }}'
             f' QLabel#assist_guide_caption {{ font-size: {caption_px}px; font-weight: bold; color: {GUIDE_ACCENT}; padding: 0px;'
             ' border: none; background: transparent; }'
@@ -251,9 +269,11 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
         self.step_button.clicked.connect(self.mark_next)
         self.step_button.setStyleSheet(f"""
             QPushButton#assist_step {{ min-height: {h}px; max-height: {h}px; font-size: {int(h * 0.3)}px; font-weight: bold;
-                border-radius: 6px; border: 1px solid rgba(128,128,128,0.5); color: white; background: rgba(128,128,128,0.35); }}
-            QPushButton#assist_step:disabled {{ color: rgba(220,220,220,0.85); background: rgba(128,128,128,0.25); }}
-            """ + ''.join(f' QPushButton#assist_step[mark="{label}"] {{ background: {color}; border-color: {color}; }}'
+                border-radius: 6px; color: white; }}
+            """ + raised('QPushButton#assist_step') + """
+            QPushButton#assist_step:disabled { color: rgba(220,220,220,0.85); background: rgba(128,128,128,0.25);
+                border: 1px solid rgba(128,128,128,0.35); }
+            """ + ''.join(f' QPushButton#assist_step[mark="{label}"] {{ background: {color}; }}'
                 f' QPushButton#assist_step[mark="{label}"]:pressed {{ background: rgba(255,255,255,0.35); }}'
                 for _, label, _, _, color in MARK_STEPS))
         self.update_step_button()
@@ -265,9 +285,9 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
         self.elements_bar.setObjectName('assist_elements_bar')
         self.elements_bar.setStyleSheet(f"""
             QLabel {{ font-size: {int(h * 0.3)}px; font-weight: bold; }}
-            QPushButton {{ min-height: {h}px; max-height: {h}px; font-size: {int(h * 0.28)}px;
-                border-radius: 6px; border: 1px solid rgba(128,128,128,0.5); background: rgba(128,128,128,0.15); }}
-            QPushButton:checked {{ background: rgba(224,90,60,0.9); color: white; border-color: rgba(224,90,60,1); }}
+            QPushButton {{ min-height: {h}px; max-height: {h}px; font-size: {int(h * 0.28)}px; border-radius: 6px; }}
+            """ + raised() + """
+            QPushButton:checked { background: rgba(224,90,60,0.9); color: white; }
             """)
         elements_row = QHBoxLayout(self.elements_bar)
         elements_row.setContentsMargins(int(round(8 * mm)), 0, 0, 0) # clear of the toolbar icons
@@ -315,13 +335,13 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
         self.box = QFrame()
         self.box.setObjectName('assist_box')
         self.box.setStyleSheet(f"""
-            QPushButton {{ min-height: {h}px; font-size: {int(h * 0.34)}px; border-radius: 6px;
-                border: 1px solid rgba(128,128,128,0.5); background: rgba(128,128,128,0.15); }}
-            QPushButton:pressed {{ background: rgba(128,128,128,0.45); }}
+            QPushButton {{ min-height: {h}px; font-size: {int(h * 0.34)}px; border-radius: 6px; }}
+            """ + raised() + f"""
             QPushButton#assist_charge, QPushButton#assist_tasting, QPushButton#assist_agent {{
                 font-size: {int(h * 0.27)}px; padding: 0px; }}
             QLabel[objectName$="_caption"] {{ font-size: {int(h * 0.22)}px; color: rgba(160,160,160,1); }}
             QLabel[objectName$="_value"] {{ font-size: {int(h * 0.36)}px; font-weight: bold; }}
+            QLabel[objectName$="_opens"] {{ font-size: {int(h * 0.30)}px; color: rgba(170,170,170,1); }}
             QPushButton#assist_setup, QPushButton#assist_weight_in, QPushButton#assist_weigh {{ border-width: 2px; }}
             QPushButton[attention="true"] {{ border: 2px solid {ATTENTION}; }}
             QPushButton[attention="true"] QLabel[objectName$="_value"] {{ color: {ATTENTION}; }}
@@ -675,12 +695,11 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
         if bg is not None and same_bean:
             self.guide_basis = f"vs #{bg['name'].split(' ')[0]}"
         elif plan:
-            self.guide_basis = (f"plan for {plan['weight_g']:.0f} g" if 'weight_g' in plan else 'plan') + (
-                f" (from {plan['scaled_from_g']:.0f} g)" if 'scaled_from_g' in plan else '')
+            self.guide_basis = 'plan' + (f" · times moved from {plan['scaled_from_g']:.0f} g" if 'scaled_from_g' in plan else '')
         elif bg is not None:
             self.guide_basis = f"vs #{bg['name'].split(' ')[0]}"
         else:
-            self.guide_basis = med_name
+            self.guide_basis = f"{med.get('roasts')} roasts of this size" if med.get('roasts') else ''
         # the plan on a line, until there is a roast of this bean to roast against
         plan_note = f'<br>Plan: {html.escape(plan_summary(plan))}' if plan and not same_bean and plan_summary(plan) else ''
         # bean and weights are on the tiles below; the guide only says what is missing
@@ -725,7 +744,7 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
             return f'<b>Preheat</b>{setup}<br>{status}{hint}{bg_note}'
 
         dry, fcs, drop = self.mark_time(1), self.mark_time(2), self.mark_time(6)
-        ror_txt = f' · RoR {ror:.1f}' if ror is not None else ''
+        # the rate of rise and the roast time are not repeated here: they are on the ΔBT reading and the timer
         if drop is not None:
             dev = drop - fcs if fcs is not None else None
             done = f'<b>Dropped</b> {mmss(drop)}' + (f' · development {mmss(dev)} ({100 * dev / drop:.0f} %)' if dev is not None else ' · first crack not marked')
@@ -749,7 +768,7 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
             dtr_txt = f'<span style="color:{color}"><b>{dtr:.0f} %</b></span>' if color else f'<b>{dtr:.0f} %</b>'
             refdev, dev_from = target('dev_time')
             level = self.roast_level_text()
-            return (f'<b>Development</b> {mmss(dev)} · {dtr_txt}{ror_txt}<br>'
+            return (f'<b>Development</b> {mmss(dev)} · {dtr_txt}<br>'
                 f'Drop window <b>{mmss(lo)}–{mmss(hi)}</b> ({dtr_min:.0f}–{dtr_max:.0f} %)'
                 + (f' · {dev_from}: {mmss(refdev)}' if refdev else '') + (f'<br>{level}' if level else ''))
         if dry is not None and t is not None:
@@ -763,7 +782,7 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
                 level = self.roast_level_text()
                 eta = f'<br>{level}' if level else ''
             ref_fc, fc_from = target('fcs_time')
-            return (f'<b>Maillard</b> {mmss(t - dry)} · roast {mmss(t)}{ror_txt}{eta}'
+            return (f'<b>Maillard</b> {mmss(t - dry)}{eta}'
                 + (f'<br>{fc_from}: first crack at {mmss(ref_fc)}' if ref_fc else ''))
         if t is not None:
             ref_dry, dry_from = target('dry_time')
@@ -772,7 +791,7 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
             if bt is not None and bt_bg is not None:
                 delta = f' · BT {bt - bt_bg:+.0f} vs {bg_name}'
             cue = str(plan.get('cues', {}).get('drying', ''))
-            return (f'<b>Drying</b> {mmss(t)}{ror_txt}{delta}'
+            return (f'<b>Drying</b> {mmss(t)}{delta}'
                 + (f'<br>{dry_from}: DRY END at {mmss(ref_dry)}' if ref_dry else '')
                 + '<br>' + (html.escape(cue) if cue else 'Tap DRY END when the beans turn yellow and smell sweet.'))
         return f'<b>Recording</b>{setup}{bg_note}'
@@ -835,6 +854,7 @@ def weight_presets(roasts:list[dict[str, Any]], count:int = 4) -> list[int]:
 def touch_style(mm:float) -> str:
     h = int(round(9 * mm))
     return (f'QPushButton {{ min-height: {h}px; min-width: {int(h * 1.2)}px; font-size: {int(h * 0.36)}px; border-radius: 6px; }}'
+        + raised() +
         f' QLineEdit, QComboBox {{ min-height: {h}px; font-size: {int(h * 0.4)}px; }}'
         f' QLabel {{ font-size: {int(h * 0.32)}px; }} QListWidget {{ font-size: {int(h * 0.32)}px; }}'
         f' QListWidget::item {{ min-height: {h}px; }}')

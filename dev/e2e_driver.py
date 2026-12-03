@@ -410,6 +410,25 @@ class Driver:
             self.record('guide', phase=phase, text=plain[:300])
             self.check(not missing, f'guide during {phase} shows {needles}' + (f' (missing {missing})' if missing else ''))
 
+        # the legend row names every line on the graph, and the display preset gave them colours that differ
+        def legend_check() -> None:
+            from artisanlib import touch_controls
+            panel = touch_controls._instance # noqa: SLF001
+            legend = panel.legend if panel is not None else None
+            names = legend.labels() if legend is not None else []
+            self.record('legend', names=names, items=legend.items if legend is not None else [])
+            wanted = ('BT beans', 'ET air', 'ΔBT rise/min', 'Fan', 'Drum', 'Element on')
+            background = [n for n in names if n.startswith('#') and n.endswith((' BT', ' ET'))]
+            listed, width = ', '.join(names), legend.width() if legend is not None else 0
+            self.check(all(w in names for w in wanted) and len(background) == 2 and legend is not None and legend.isVisible() and width > 100,
+                f'legend names the lines, those of the background roast too ({listed}; {width} px wide)')
+            colors = [color.lower() for kind, color, _ in (legend.items if legend is not None else []) if kind != 'dashed']
+            self.check(len(colors) == len(set(colors)), 'every line has a colour of its own (' + ', '.join(colors) + ')')
+            preset = {color for pair in touch_controls.LINE_COLORS.values() for color in pair}
+            self.check(str(qmc.palette['bt']) in preset and str(qmc.palette['et']) in preset and str(qmc.EvalueColor[0]) in preset
+                and qmc.BTbacklinestyle == '--',
+                f"display preset set the line colours and the dashed background ({qmc.palette['bt']}, {qmc.palette['et']}, {qmc.EvalueColor[0]})")
+
         # the BEAN / IN / OUT tiles: each expected text in 'caption value' of a tile, shown in full (not cut short)
         def tiles_check(phase: str, *needles: str, attention: str | None = None) -> None:
             from artisanlib import touch_controls
@@ -717,6 +736,7 @@ class Driver:
             ('to TP+60', until_roast(130)),
             ('elements after charge', once(lambda: elements_check('after CHARGE', [True, True, True], [1, 1, 1]))),
             ('guide drying', once(lambda: guide_check('drying', 'Drying', 'DRY END at'))),
+            ('legend', once(legend_check)),
             ('panel places drying', once(lambda: panel_places_check('while drying'))),
             ('fan 20', once(lambda: self.drag(aw.slider1, 'fan slider', 20))),
             ('agent open', once(agent_open)),

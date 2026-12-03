@@ -54,6 +54,13 @@ View → **Touch Controls**. It's for the sliders actually used while roasting (
 - **Layout defaults:** on first start the panel hides the sliders (the −/+ buttons replace them) and offers View → **Roast Screen Display Preset** (line widths, axis ranges, slider step). It also keeps the bottom of the window clear of an auto-hidden taskbar.
 - **Settings:** QSettings group `TouchControls` (enabled, step, bottomSafeMargin, presetVersion, layoutVersion).
 
+### What the screen tells apart
+
+- **Legend:** the row under the top row names every line on the graph, between the mark button and the readings: a sample of the line as it is drawn (thick, thin, dashed, stepped, a bar) in its colour, then its name. The background roast's curves are dashed and named after the roast (`#160 BT`).
+- **Line colours:** the display preset (View → Roast Screen Display Preset, offered once after an update that changes it) gives BT, ET, the rate of rise, the first extra curve, the fan and the drum six colours that can be told apart pairwise, also with a red or green colour vision deficiency (`LINE_COLORS` in `touch_controls.py` says how they were checked; one set for a dark graph, one for a light one). A line has the same colour wherever it shows: its curve, the background roast's curve of the same kind, its LCD, and for fan and drum the steps on the graph and their section of the panel.
+- **What can be pressed looks raised** (a light edge above, a dark one below, pressed in while held): presets, −/+, Run/Stop, the mark button, the element buttons, the tiles and the dialogs' buttons. What only shows a value is flat: the guide, the value set, the readings. A tile carries a `›` in its corner, as it both shows a value and opens a dialog.
+- **Said once:** the value a drive reads back is shown under the value set only while the two differ (ramping, or not following) or a write failed; Artisan's own legend over the graph is off.
+
 ## Environment variables
 
 | Variable | Effect |
@@ -68,7 +75,7 @@ View → **Touch Controls**. It's for the sliders actually used while roasting (
 
 ## Roast assistant (touch panel)
 
-- **Guide** (top of the panel, with a blue edge and a caption that says what its targets are from: `GUIDE · plan for 1800 g`, `GUIDE · vs #160`, `GUIDE · 45 roasts at 1200 g`), updated every half second:
+- **Guide** (top of the panel, with a blue edge and a caption that says what its targets are from: `GUIDE · plan`, `GUIDE · plan · times moved from 1200 g`, `GUIDE · vs #160`, `GUIDE · 45 roasts of this size`), updated every half second. It doesn't repeat what the screen shows elsewhere (the rate of rise is on the ΔBT reading, the roast time on the timer):
   - preheat readiness against the charge ET (default 180 °C, with your median for this batch size)
   - phase times against the background roast
   - first-crack ETA from BT and rate of rise
