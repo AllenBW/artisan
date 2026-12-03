@@ -18,8 +18,8 @@
 #     "cues": {"preheat": "...", "drying": "...", "maillard": "...", "development": "..."}
 #   }]}
 #
-# Only "bean" is required. The guide takes its targets from a background roast of the same bean if one is loaded,
-# else from the plan, else from the roasts of a similar batch size.
+# Only "bean" is required. The guide takes its targets from the plan, else from the background roast, else from the
+# roasts of a similar batch size: the plan says what to aim for, a past roast what happened.
 #
 # A plan is written for one batch size ("weight_g"). For a batch more than 10 % off it, scaled() moves the DRY END
 # and first crack times by what the roast history says of the two sizes (the ratio of their median times), and

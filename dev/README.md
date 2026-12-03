@@ -92,11 +92,12 @@ View → **Touch Controls**. It's for the sliders actually used while roasting (
   - The agent sees each element's on periods and total on time (`heating_elements` in get_live_roast and get_roast).
 - **BEAN / IN / OUT tiles:** always show the bean (and the background roast it's compared with), the green weight, and the roasted weight with the loss %. A tile with an orange border needs filling in (no bean or green weight, or not yet weighed after DROP).
 - **Charge:** one tap starts fan and drum and sets them to 120 and 50.
+- **Where roasts are saved:** Artisan saves a roast by itself into Documents until a folder is set. With the panel, a roast is saved into the roast folder (the profile folder, where the history and the backgrounds are read from) unless Config → Autosave names another.
 - **Roast setup** (tap BEAN or IN): name, bean, green weight, the roast level to drop at, and the background roast. The best match (same bean, ±10 % batch size, newest) is listed first; it comes from an index of the roast folder.
 - **Roast plans** (`bean-plans.json` in the roast folder): what to aim for with a bean before there's a roast of it to compare with.
   - A bean with a plan and no roast yet is listed first in the roast setup. Choosing it shows the plan, takes its roast level and (with no weight set) its batch size, and offers the plan's reference roast as the background.
   - The guide then uses the plan's charge ET, DRY END and first-crack times, first-crack BT, development time and drop window, shows the plan on a line before CHARGE, and shows the plan's cue for drying.
-  - Once a roast of the same bean is the background, that roast's times take over; the plan still gives the charge ET, the drop window and the cue.
+  - The plan comes before the background roast, also once a roast of the same bean is the background: the plan says what to aim for, the roast what happened last time (the guide still shows BT against the background). Change the plan after a roast, or remove it, to roast against the last roast instead.
   - **Other batch sizes:** a plan is written for one batch size (`weight_g`). For a batch more than 10 % off it, the DRY END and first-crack times are moved by what your roast history says of the two sizes (the ratio of their median times; with fewer than five roasts of either size, by the weight ratio to the power 0.55). The development time is kept, the plan's own drop window is dropped, and the guide's caption and the roast setup say the times were moved.
   - The agent sees the plan as `bean_plan` in get_live_roast.
   - The format, with every field but `bean` optional (times as `m:ss` or seconds, `level` one of Half City, City, City+, Full City):

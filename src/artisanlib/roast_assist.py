@@ -191,6 +191,15 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
         # folder of past roasts to match against; defaults to the profile folder
         history_folder = str(s.value('historyFolder', '', type=str) or getattr(aw, 'userprofilepath', '') or '')
         s.endGroup()
+        # roasts are saved where the roast history is read from. Artisan saves a roast by itself into the Documents
+        # folder until a folder is set (Config > Autosave), and a roast saved there is no background for the next one
+        # and unknown to the history: roast #162 was, while every roast before it had been put into the roast folder
+        # by hand with Save As. A folder set in Config > Autosave is kept
+        try:
+            if history_folder and os.path.isdir(history_folder) and not QSettings().contains('autosavepath'):
+                aw.qmc.autosavepath = history_folder
+        except Exception as e: # pylint: disable=broad-except
+            _log.debug(e)
         # the roaster is never run without all three elements on at the start: every roast starts with them on
         self.elements:list[bool] = [True] * len(ELEMENTS)
         self.start_recorded = False # element state recorded at the start of the current recording
@@ -675,14 +684,14 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
         # the guide is rich text: names that come from roast files are escaped, so they can never be read as markup
         bg_name = html.escape(f"#{bg['name'].split(' ')[0]}") if bg else ''
         med_name = f"{med.get('roasts')} roasts at {int(w)} g" if med.get('roasts') else ''
-        # a target and where it is from: a background roast of this bean, else the plan for the bean, else the
-        # background loaded, else the roasts of this batch size
+        # a target and where it is from: the plan for the bean, else the background roast, else the roasts of this
+        # batch size. The plan comes first also when a roast of the bean is the background: the plan says what to aim
+        # for, the roast what happened last time, and that may be what the plan was changed to avoid (roast #162, the
+        # first of its bean, had a development of 1:30 where 2:15 was wanted)
         sources:list[tuple[dict[str, Any], str]] = []
-        if bg is not None and same_bean:
-            sources.append((bg, bg_name))
         if plan:
             sources.append((plan, 'Plan'))
-        if bg is not None and not same_bean:
+        if bg is not None:
             sources.append((bg, bg_name))
         sources.append((med, med_name))
         def target(key:str) -> tuple[float|None, str]:
@@ -692,16 +701,14 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
                     return float(v), name
             return None, ''
         # what the targets are from, for the guide's caption
-        if bg is not None and same_bean:
-            self.guide_basis = f"vs #{bg['name'].split(' ')[0]}"
-        elif plan:
+        if plan:
             self.guide_basis = 'plan' + (f" · times moved from {plan['scaled_from_g']:.0f} g" if 'scaled_from_g' in plan else '')
         elif bg is not None:
             self.guide_basis = f"vs #{bg['name'].split(' ')[0]}"
         else:
             self.guide_basis = f"{med.get('roasts')} roasts of this size" if med.get('roasts') else ''
-        # the plan on a line, until there is a roast of this bean to roast against
-        plan_note = f'<br>Plan: {html.escape(plan_summary(plan))}' if plan and not same_bean and plan_summary(plan) else ''
+        # the plan on a line, before the beans go in
+        plan_note = f'<br>Plan: {html.escape(plan_summary(plan))}' if plan and plan_summary(plan) else ''
         # bean and weights are on the tiles below; the guide only says what is missing
         missing = [what for what, ok in (('bean', bool(bean)), ('green weight', w > 0)) if not ok]
         setup = f' · <span style="color:{ATTENTION}">set the {" and ".join(missing)}: tap BEAN</span>' if missing else ''
@@ -713,6 +720,8 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
         elif not same_bean or (w > 0 and bg['weight_in_g'] and abs(bg['weight_in_g'] - w) > 0.1 * w):
             other = html.escape(str(bg['bean'])) if not same_bean else f'{int(bg["weight_in_g"] or 0)} g'
             bg_note = f'<br><span style="color:{ATTENTION}">Background {bg_name} is {other}: tap BEAN.</span>'
+        else:
+            bg_note = plan_note
 
         if not qmc.flagon:
             if qmc.timeindex[6] > 0 and qmc.timex:
