@@ -11,6 +11,7 @@
 #  - always visible tiles for the bean, the green weight and the roasted weight (with the weight loss); tapping them
 #    opens the roast setup and the weigh-out
 #  - a roast setup dialog: name, bean, green weight and a background roast matched by bean and batch size
+#  - roast plans per bean (artisanlib/bean_plans.py): targets and cues for a bean before there is a roast of it
 #  - a weigh-out dialog that subtracts the stored weight of the cooling container
 #  - the tasting and grind-setting log (artisanlib/tasting_log.py)
 #
@@ -44,6 +45,7 @@ from PyQt6.QtGui import QResizeEvent, QFont, QFontMetrics
 from PyQt6.QtWidgets import (QApplication, QFrame, QLabel, QPushButton, QVBoxLayout, QHBoxLayout, QGridLayout,
     QDialog, QComboBox, QLineEdit, QListWidget, QListWidgetItem, QSizePolicy, QButtonGroup)
 
+from artisanlib.bean_plans import BeanPlans, default_path as bean_plans_path, describe as describe_plan, summary as plan_summary
 from artisanlib.element_lanes import ELEMENTS, ELEMENTS_EVENT_TYPE, ElementLanes, state_text
 from artisanlib.roast_history import RoastHistory, normalize_bean
 from artisanlib.roast_level import ROAST_LEVELS, ROAST_LEVEL_ETA_WARN, ROAST_LEVEL_ETA_SHOWN
@@ -182,6 +184,8 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
         self.history.load_cache()
         threading.Thread(target=self.history.refresh, daemon=True, name='roast-history').start()
         self.tastings = TastingLog(tasting_log_path(history_folder))
+        self.plans = BeanPlans(bean_plans_path(history_folder))
+        threading.Thread(target=self.plans.refresh, daemon=True, name='bean-plans').start()
         self.tasting_listeners:list[Callable[[dict[str, Any]], None]] = [] # eg. the roast archive
 
         if len(aw.qmc.etypes) > ELEMENTS_EVENT_TYPE and aw.qmc.etypes[ELEMENTS_EVENT_TYPE] in {'Damper', ''}:
@@ -601,21 +605,40 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
         bean = str(qmc.beans or '').strip()
         bg = self.background_entry()
         med = self.history.batch_size_medians(w) if w > 0 else {}
-        ref = bg or {}
+        plan:dict[str, Any] = self.plans.for_bean(bean) or {} # empty: no plan for this bean
+        same_bean = bg is not None and normalize_bean(bg['bean']) == normalize_bean(bean)
         # the guide is rich text: names that come from roast files are escaped, so they can never be read as markup
-        ref_name = html.escape(f"#{ref['name'].split(' ')[0]}") if bg else (f"{med.get('roasts')} roasts at {int(w)} g" if med.get('roasts') else '')
-        def target(key:str) -> float|None:
-            v = ref.get(key) if bg else None
-            return v if isinstance(v, (int, float)) else med.get(key)
+        bg_name = html.escape(f"#{bg['name'].split(' ')[0]}") if bg else ''
+        med_name = f"{med.get('roasts')} roasts at {int(w)} g" if med.get('roasts') else ''
+        # a target and where it is from: a background roast of this bean, else the plan for the bean, else the
+        # background loaded, else the roasts of this batch size
+        sources:list[tuple[dict[str, Any], str]] = []
+        if bg is not None and same_bean:
+            sources.append((bg, bg_name))
+        if plan:
+            sources.append((plan, 'Plan'))
+        if bg is not None and not same_bean:
+            sources.append((bg, bg_name))
+        sources.append((med, med_name))
+        def target(key:str) -> tuple[float|None, str]:
+            for source, name in sources:
+                v = source.get(key)
+                if isinstance(v, (int, float)) and not isinstance(v, bool):
+                    return float(v), name
+            return None, ''
+        # the plan on a line, until there is a roast of this bean to roast against
+        plan_note = f'<br>Plan: {html.escape(plan_summary(plan))}' if plan and not same_bean and plan_summary(plan) else ''
         # bean and weights are on the tiles below; the guide only says what is missing
         missing = [what for what, ok in (('bean', bool(bean)), ('green weight', w > 0)) if not ok]
         setup = f' · <span style="color:{ATTENTION}">set the {" and ".join(missing)}: tap BEAN</span>' if missing else ''
         bg_note = ''
         if bg is None:
-            bg_note = f'<br><span style="color:{ATTENTION}">No matching background: tap BEAN.</span>'
-        elif normalize_bean(bg['bean']) != normalize_bean(bean) or (w > 0 and bg['weight_in_g'] and abs(bg['weight_in_g'] - w) > 0.1 * w):
-            other = html.escape(str(bg['bean'])) if normalize_bean(bg['bean']) != normalize_bean(bean) else f'{int(bg["weight_in_g"] or 0)} g'
-            bg_note = f'<br><span style="color:{ATTENTION}">Background {ref_name} is {other}: tap BEAN.</span>'
+            bg_note = plan_note or f'<br><span style="color:{ATTENTION}">No matching background: tap BEAN.</span>'
+        elif plan and not same_bean and str(plan.get('reference', '')).lower() == str(bg['name']).lower():
+            bg_note = plan_note # the roast the plan says to roast against, though of another bean
+        elif not same_bean or (w > 0 and bg['weight_in_g'] and abs(bg['weight_in_g'] - w) > 0.1 * w):
+            other = html.escape(str(bg['bean'])) if not same_bean else f'{int(bg["weight_in_g"] or 0)} g'
+            bg_note = f'<br><span style="color:{ATTENTION}">Background {bg_name} is {other}: tap BEAN.</span>'
 
         if not qmc.flagon:
             if qmc.timeindex[6] > 0 and qmc.timex:
@@ -638,11 +661,12 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
                     'all three are on to charge. Switch on, then tap the button.</span>')
             if et is None:
                 return f'<b>Preheat</b>{setup}'
-            ready = et >= self.charge_et
-            status = (f'<span style="color:#3fb950"><b>Ready to charge</b></span> (ET {et:.0f} ≥ {self.charge_et:.0f})' if ready
-                else f'Charge at ET {self.charge_et:.0f} · now <b>{et:.0f}</b> ({self.charge_et - et:.0f} to go)')
+            charge_et = float(plan['charge_et']) if 'charge_et' in plan else self.charge_et
+            ready = et >= charge_et
+            status = (f'<span style="color:#3fb950"><b>Ready to charge</b></span> (ET {et:.0f} ≥ {charge_et:.0f})' if ready
+                else f'Charge at ET {charge_et:.0f} · now <b>{et:.0f}</b> ({charge_et - et:.0f} to go)')
             ce = med.get('charge_et')
-            hint = f'<br>{int(w)} g roasts charged at ET {ce:.0f} (median)' if ce and w > 0 else ''
+            hint = f'<br>{int(w)} g roasts charged at ET {ce:.0f} (median)' if ce and w > 0 and not plan_note else ''
             return f'<b>Preheat</b>{setup}<br>{status}{hint}{bg_note}'
 
         dry, fcs, drop = self.mark_time(1), self.mark_time(2), self.mark_time(6)
@@ -664,16 +688,17 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
         if fcs is not None and t is not None:
             dev = t - fcs
             dtr = 100 * dev / t if t > 0 else 0
-            lo, hi = fcs / (1 - self.dtr_min / 100), fcs / (1 - self.dtr_max / 100)
-            color = '#3fb950' if self.dtr_min <= dtr <= self.dtr_max else ('#d9822b' if dtr > self.dtr_max else '')
+            dtr_min, dtr_max = (plan['dtr_min'], plan['dtr_max']) if 'dtr_min' in plan else (self.dtr_min, self.dtr_max)
+            lo, hi = fcs / (1 - dtr_min / 100), fcs / (1 - dtr_max / 100)
+            color = '#3fb950' if dtr_min <= dtr <= dtr_max else ('#d9822b' if dtr > dtr_max else '')
             dtr_txt = f'<span style="color:{color}"><b>{dtr:.0f} %</b></span>' if color else f'<b>{dtr:.0f} %</b>'
-            refdev = target('dev_time')
+            refdev, dev_from = target('dev_time')
             level = self.roast_level_text()
             return (f'<b>Development</b> {mmss(dev)} · {dtr_txt}{ror_txt}<br>'
-                f'Drop window <b>{mmss(lo)}–{mmss(hi)}</b> ({self.dtr_min:.0f}–{self.dtr_max:.0f} %)'
-                + (f' · {ref_name}: {mmss(refdev)}' if refdev else '') + (f'<br>{level}' if level else ''))
+                f'Drop window <b>{mmss(lo)}–{mmss(hi)}</b> ({dtr_min:.0f}–{dtr_max:.0f} %)'
+                + (f' · {dev_from}: {mmss(refdev)}' if refdev else '') + (f'<br>{level}' if level else ''))
         if dry is not None and t is not None:
-            fc_bt = target('fcs_bt') or FC_BT_DEFAULT
+            fc_bt = target('fcs_bt')[0] or FC_BT_DEFAULT
             eta = ''
             if bt is not None and ror is not None and ror > 0.5 and fc_bt > bt:
                 secs = (fc_bt - bt) / ror * 60
@@ -682,17 +707,19 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
             if not eta: # first crack not marked though BT is past it: the roast level takes the line
                 level = self.roast_level_text()
                 eta = f'<br>{level}' if level else ''
-            ref_fc = target('fcs_time')
+            ref_fc, fc_from = target('fcs_time')
             return (f'<b>Maillard</b> {mmss(t - dry)} · roast {mmss(t)}{ror_txt}{eta}'
-                + (f'<br>{ref_name}: first crack at {mmss(ref_fc)}' if ref_fc else ''))
+                + (f'<br>{fc_from}: first crack at {mmss(ref_fc)}' if ref_fc else ''))
         if t is not None:
-            ref_dry = target('dry_time')
+            ref_dry, dry_from = target('dry_time')
             delta = ''
             bt_bg = self.background_bt(t) if bg else None
             if bt is not None and bt_bg is not None:
-                delta = f' · BT {bt - bt_bg:+.0f} vs {ref_name}'
+                delta = f' · BT {bt - bt_bg:+.0f} vs {bg_name}'
+            cue = str(plan.get('cues', {}).get('drying', ''))
             return (f'<b>Drying</b> {mmss(t)}{ror_txt}{delta}'
-                + (f'<br>{ref_name}: DRY END at {mmss(ref_dry)}' if ref_dry else '') + '<br>Tap DRY END when the beans turn yellow and smell sweet.')
+                + (f'<br>{dry_from}: DRY END at {mmss(ref_dry)}' if ref_dry else '')
+                + '<br>' + (html.escape(cue) if cue else 'Tap DRY END when the beans turn yellow and smell sweet.'))
         return f'<b>Recording</b>{setup}{bg_note}'
 
     # ---- roast setup
@@ -777,8 +804,19 @@ class RoastSetupDialog(QDialog):
         self.bean = QComboBox()
         self.bean.setObjectName('setup_bean')
         self.bean.setEditable(True)
-        self.bean.addItems(assist.history.beans())
+        # beans with a plan and no roast yet come first: they are the ones about to be roasted
+        assist.plans.refresh()
+        roasted = assist.history.beans()
+        known = {normalize_bean(b) for b in roasted}
+        self.bean.addItems([b for b in assist.plans.beans() if normalize_bean(b) not in known] + roasted)
         self.bean.setCurrentText(str(qmc.beans or ''))
+        # the plan for the bean chosen, if there is one (plain text: it is read from a file)
+        self.plan = QLabel()
+        self.plan.setObjectName('setup_plan')
+        self.plan.setTextFormat(Qt.TextFormat.PlainText)
+        self.plan.setWordWrap(True)
+        self.plan.setVisible(False)
+        self.target_chosen = False # a target level tapped in this dialog is not replaced by a plan's
         self.weight = QLineEdit(str(int(assist.weight_in_g())) if assist.weight_in_g() else '')
         self.weight.setObjectName('setup_weight')
         self.weight.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -799,6 +837,7 @@ class RoastSetupDialog(QDialog):
         self.backgrounds = QListWidget()
         self.backgrounds.setObjectName('setup_backgrounds')
         self.bean.currentTextChanged.connect(lambda _: self.update_backgrounds())
+        self.bean.currentTextChanged.connect(lambda _: self.update_plan())
         self.weight.textChanged.connect(lambda _: self.update_backgrounds())
         # the roast level to drop at: the guide counts down to it, and an alert is given ahead of it and once it is reached
         self.targets = QButtonGroup(self)
@@ -810,6 +849,7 @@ class RoastSetupDialog(QDialog):
             b.setChecked(i - 1 == (aw.roastLevelTargetIndex() if aw.roastLevelTargetIndex() is not None else -1))
             self.targets.addButton(b, i - 1)
             trow.addWidget(b)
+        self.targets.buttonClicked.connect(self.target_tapped)
         apply = QPushButton(QApplication.translate('Button', 'Apply'))
         apply.setObjectName('setup_apply')
         apply.setDefault(True)
@@ -824,6 +864,7 @@ class RoastSetupDialog(QDialog):
         for label, w2 in (('Roast name', self.name), ('Bean', self.bean)):
             layout.addWidget(QLabel(label))
             layout.addWidget(w2)
+        layout.addWidget(self.plan)
         layout.addWidget(QLabel('Green weight (g)'))
         layout.addLayout(wrow)
         layout.addLayout(prow)
@@ -834,6 +875,25 @@ class RoastSetupDialog(QDialog):
         layout.addLayout(buttons)
         self.resize(int(160 * mm), int(150 * mm))
         self.update_backgrounds()
+        self.update_plan(opening=True)
+
+    def target_tapped(self, _:Any = None) -> None:
+        self.target_chosen = True
+
+    # shows the plan for the bean chosen and takes its roast level (and, with no weight set yet, its batch size); as the
+    # dialog opens, a target level set before is kept
+    def update_plan(self, opening:bool = False) -> None:
+        plan = self.assist.plans.for_bean(self.bean.currentText())
+        self.plan.setText('\n'.join(describe_plan(plan)) if plan is not None else '')
+        self.plan.setVisible(plan is not None and bool(self.plan.text()))
+        if plan is None:
+            return
+        if 'level' in plan and not self.target_chosen and not (opening and self.aw.roastLevelTargetIndex() is not None):
+            button = self.targets.button(plan['level'])
+            if button is not None:
+                button.setChecked(True)
+        if 'weight_g' in plan and self.weight_value() <= 0:
+            self.set_weight(int(plan['weight_g']))
 
     def set_weight(self, v:int) -> None:
         self.weight.setText(str(v)) # updates the background list through textChanged
@@ -857,6 +917,13 @@ class RoastSetupDialog(QDialog):
         history = self.assist.history
         best = history.best_background(bean, w or None)
         rows = ([best] if best else []) + [r for r in history.by_batch_size(bean, w or None) if r is not best][:8]
+        # the roast a plan says to roast against (of another bean, as a rule): first while there is none of this bean
+        plan = self.assist.plans.for_bean(bean)
+        reference = str(plan.get('reference', '')).lower() if plan is not None else ''
+        if reference:
+            ref = next((r for r in history.roasts() if str(r['name']).lower() == reference and r.get('drop_time')), None)
+            if ref is not None and all(r is not ref for r in rows):
+                rows.append(ref)
         for r in rows:
             fc = f"FC {mmss(r['fcs_time'])}" if r.get('fcs_time') else 'FC not marked'
             text = f"#{r['name'].split(' ')[0]} {r['bean']} · {r['date']} · {int(r['weight_in_g'] or 0)} g · {fc} · drop {mmss(r.get('drop_time'))}"

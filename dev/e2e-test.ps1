@@ -77,6 +77,10 @@ $history = (Get-ItemProperty 'HKCU:\Software\artisan-scope\Artisan' -ErrorAction
 if ($history) { reg add "$key\RoastAssist" /v historyFolder /t REG_SZ /d $history /f | Out-Null }
 # tastings go to the test folder, never to the real tasting log next to the roasts
 reg add "$key\RoastAssist" /v tastingLog /t REG_SZ /d (Join-Path $run 'tasting-log.jsonl') /f | Out-Null
+# a roast plan for a bean with no roast yet, for the checks of the roast setup; never the real plans next to the roasts
+$plans = Join-Path $run 'bean-plans.json'
+Set-Content $plans -Encoding ascii -Value '{"plans": [{"bean": "E2E Plan Bean", "about": "A bean of the test run: a plan and no roast yet.", "weight_g": 1200, "charge_et": 185, "dry_time": "5:45", "fcs_time": "8:45", "fcs_bt": 188, "dev_time": "2:15", "level": "City", "cues": {"drying": "Keep all three elements on.", "development": "Drop as City shows."}}]}'
+reg add "$key\RoastAssist" /v beanPlans /t REG_SZ /d $plans /f | Out-Null
 # the roast archive commits to a throwaway repository with a local "remote", never to the real archive
 Remove-Item 'HKCU:\Software\artisan-scope\Artisan-E2E\RoastArchive' -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item 'HKCU:\Software\artisan-scope\Artisan-E2E\Assistant' -Recurse -Force -ErrorAction SilentlyContinue

@@ -31,6 +31,7 @@ from pymodbus.client import ModbusTcpClient # noqa: E402
 
 # roast time (s) of the scripted actions, matching the simulator's curve (DRY 329 s, FCs 540 s, DROP 680 s)
 DRY_AT, FCS_AT, DROP_AT = 329, 540, 680
+PLAN_BEAN = 'E2E Plan Bean' # the bean of the roast plan e2e-test.ps1 writes for the run
 TARGET_LEVEL = 2 # the roast level to drop at, set in the roast setup: City+ (index into artisanlib.roast_level.ROAST_LEVELS)
 
 
@@ -414,8 +415,27 @@ class Driver:
                 return
             layout_check('roast setup dialog', dlg)
             bean = dlg.findChild(QComboBox, 'setup_bean')
+            # a bean with a plan and no roast yet (the test run's bean-plans.json): listed first; choosing it shows the plan
+            # and takes its roast level and batch size; a bean without a plan hides it again
+            plan = dlg.findChild(QLabel, 'setup_plan')
+            if bean is not None and plan is not None:
+                self.check(bean.itemText(0) == PLAN_BEAN, f'roast setup lists the bean with a plan first ({bean.itemText(0)})')
+                bean.setCurrentText(PLAN_BEAN)
+                QApplication.processEvents()
+                city = dlg.findChild(QPushButton, 'setup_target_1')
+                weight = dlg.findChild(QLineEdit, 'setup_weight')
+                self.record('bean_plan', text=plan.text(), weight=weight.text() if weight is not None else '')
+                self.check(plan.isVisible() and 'first crack 8:45' in plan.text() and 'Drying: Keep all three elements on.' in plan.text(),
+                    'roast setup shows the plan of the bean chosen')
+                self.check(city is not None and city.isChecked() and weight is not None and weight.text() == '1200',
+                    "roast setup takes the plan's roast level (City) and batch size (1200 g)")
+                layout_check('roast setup dialog with a plan', dlg)
+            else:
+                self.check(False, 'roast setup has a bean list and a plan')
             if bean is not None:
                 bean.setCurrentText('India Natural')
+                QApplication.processEvents()
+                self.check(plan is not None and not plan.isVisible(), 'roast setup hides the plan for a bean without one')
                 self.record('set_bean', value='India Natural')
             preset = dlg.findChild(QPushButton, 'setup_weight_1200') # presets: the most roasted batch sizes
             if preset is not None:

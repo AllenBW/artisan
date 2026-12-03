@@ -86,8 +86,29 @@ View → **Touch Controls**. It's for the sliders actually used while roasting (
 - **BEAN / IN / OUT tiles:** always show the bean (and the background roast it's compared with), the green weight, and the roasted weight with the loss %. A tile with an orange border needs filling in (no bean or green weight, or not yet weighed after DROP).
 - **Charge:** one tap sets fan 120 and drum 50.
 - **Roast setup** (tap BEAN or IN): name, bean, green weight, the roast level to drop at, and the background roast. The best match (same bean, ±10 % batch size, newest) is listed first; it comes from an index of the roast folder.
+- **Roast plans** (`bean-plans.json` in the roast folder): what to aim for with a bean before there's a roast of it to compare with.
+  - A bean with a plan and no roast yet is listed first in the roast setup. Choosing it shows the plan, takes its roast level and (with no weight set) its batch size, and offers the plan's reference roast as the background.
+  - The guide then uses the plan's charge ET, DRY END and first-crack times, first-crack BT, development time and drop window, shows the plan on a line before CHARGE, and shows the plan's cue for drying.
+  - Once a roast of the same bean is the background, that roast's times take over; the plan still gives the charge ET, the drop window and the cue.
+  - Claude sees the plan as `bean_plan` in get_live_roast.
+  - The format, with every field but `bean` optional (times as `m:ss` or seconds, `level` one of Half City, City, City+, Full City):
+
+    ```json
+    {"plans": [{
+      "bean": "Honduras Pacavita Washed",
+      "about": "Washed, 1400-1700 m, 11.6 % moisture.",
+      "weight_g": 1200,
+      "reference": "160 India Natural 26-10-24_2055 1028",
+      "charge_et": 195,
+      "dry_time": "5:45", "fcs_time": "8:45", "fcs_bt": 188, "dev_time": "2:15",
+      "dtr_min": 20, "dtr_max": 25,
+      "level": "City",
+      "cues": {"preheat": "...", "drying": "...", "maillard": "...", "development": "..."}
+    }]}
+    ```
+  - The file is read when Artisan starts and each time the roast setup opens. A cue is cut at 70 characters (two lines of the guide).
 - **Weigh out** (tap OUT): type the scale reading on the keypad; the stored cooling-container weight (default 1,246 g) is subtracted, and the loss % is checked.
-- Settings: QSettings group `RoastAssist` (chargeET, chargeFan, chargeDrum, dtrMin, dtrMax, safeET, tare, historyFolder).
+- Settings: QSettings group `RoastAssist` (chargeET, chargeFan, chargeDrum, dtrMin, dtrMax, safeET, tare, historyFolder, beanPlans).
 
 ## Roast level and countdown
 
