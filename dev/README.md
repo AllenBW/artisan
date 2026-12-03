@@ -56,7 +56,7 @@ View → **Touch Controls**. It's for the sliders actually used while roasting (
 
 ### What the screen tells apart
 
-- **Legend:** the row under the top row names every line on the graph, between the mark button and the readings: a sample of the line as it is drawn (thick, thin, dashed, stepped, a bar) in its colour, then its name. The background roast's curves are dashed and named after the roast (`#160 BT`).
+- **Legend:** the row under the top row names every line on the graph, between the mark button and the readings: a sample of the line as it is drawn (thick, thin, dashed, stepped, a bar) in its colour, then its name. Three rows: this roast's curves, the background roast's (dashed, named after the roast: `#160 BT`, `#160 ΔBT`), and the fan, the drum and the elements.
 - **Line colours:** the display preset (View → Roast Screen Display Preset, offered once after an update that changes it) gives BT, ET, the rate of rise, the first extra curve, the fan and the drum six colours that can be told apart pairwise, also with a red or green colour vision deficiency (`LINE_COLORS` in `touch_controls.py` says how they were checked; one set for a dark graph, one for a light one). A line has the same colour wherever it shows: its curve, the background roast's curve of the same kind, its LCD, and for fan and drum the steps on the graph and their section of the panel.
 - **What can be pressed looks raised** (a light edge above, a dark one below, pressed in while held): presets, −/+, Run/Stop, the mark button, the element buttons, the tiles and the dialogs' buttons. What only shows a value is flat: the guide, the value set, the readings. A tile carries a `›` in its corner, as it both shows a value and opens a dialog.
 - **Said once:** the value a drive reads back is shown under the value set only while the two differ (ramping, or not following) or a write failed; Artisan's own legend over the graph is off.
@@ -116,6 +116,12 @@ View → **Touch Controls**. It's for the sliders actually used while roasting (
     }]}
     ```
   - The file is read when Artisan starts and each time the roast setup opens. A cue is cut at 70 characters (two lines of the guide).
+  - **What is kept where:**
+    - *What to aim for next time* is the plan: its targets and its cues (when to switch an element off, when to raise the fan).
+    - *Why* is the plan's `lessons`: what earlier roasts of the bean showed, newest last (`{"date": ..., "roast": "#162", "text": ...}`). The roast setup shows the last one; the agent sees all.
+    - *What a roast was aimed at* is kept with that roast: at DROP the plan it was roasted to goes into the roast's notes as a `[plan]` line, so it is still there after the plan was changed.
+    - *Every version of a plan* is kept by the roast archive, which commits `bean-plans.json` with the roasts.
+    - A longer review of a roast goes into `dev/analysis/` (for example `roast-2026-12-03-review.md`).
 - **Weigh out** (tap OUT): type the scale reading on the keypad; the stored cooling-container weight (default 1,246 g) is subtracted, and the loss % is checked.
 - Settings: QSettings group `RoastAssist` (chargeET, chargeFan, chargeDrum, dtrMin, dtrMax, safeET, tare, historyFolder, beanPlans).
 

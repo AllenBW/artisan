@@ -419,10 +419,14 @@ class Driver:
             self.record('legend', names=names, items=legend.items if legend is not None else [])
             wanted = ('BT beans', 'ET air', 'ΔBT rise/min', 'Fan', 'Drum', 'Element on')
             background = [n for n in names if n.startswith('#') and n.endswith((' BT', ' ET'))]
+            self.check(any(n.startswith('#') and n.endswith(' ΔBT') for n in names) == bool(qmc.DeltaBTBflag),
+                "legend names the background roast's rate of rise when it is drawn")
             listed, width = ', '.join(names), legend.width() if legend is not None else 0
             self.check(all(w in names for w in wanted) and len(background) == 2 and legend is not None and legend.isVisible() and width > 100,
                 f'legend names the lines, those of the background roast too ({listed}; {width} px wide)')
-            colors = [color.lower() for kind, color, _ in (legend.items if legend is not None else []) if kind != 'dashed']
+            cut = legend.cut_short() if legend is not None else []
+            self.check(not cut, 'every name in the legend is shown in full' + (f' (cut short: {", ".join(cut)})' if cut else ''))
+            colors = [color.lower() for kind, color, _, _ in (legend.items if legend is not None else []) if kind != 'dashed']
             self.check(len(colors) == len(set(colors)), 'every line has a colour of its own (' + ', '.join(colors) + ')')
             preset = {color for pair in touch_controls.LINE_COLORS.values() for color in pair}
             self.check(str(qmc.palette['bt']) in preset and str(qmc.palette['et']) in preset and str(qmc.EvalueColor[0]) in preset
@@ -468,8 +472,8 @@ class Driver:
                 city = dlg.findChild(QPushButton, 'setup_target_1')
                 weight = dlg.findChild(QLineEdit, 'setup_weight')
                 self.record('bean_plan', text=plan.text(), weight=weight.text() if weight is not None else '')
-                self.check(plan.isVisible() and 'first crack 8:45' in plan.text() and 'Drying: Keep all three elements on.' in plan.text(),
-                    'roast setup shows the plan of the bean chosen')
+                self.check(plan.isVisible() and 'first crack 8:45' in plan.text() and 'Drying: Keep all three elements on.' in plan.text()
+                    and 'Last time (#7, 2026-01-02): It ran fast.' in plan.text(), 'roast setup shows the plan of the bean chosen, and its last lesson')
                 self.check(city is not None and city.isChecked() and weight is not None and weight.text() == '1200',
                     "roast setup takes the plan's roast level (City) and batch size (1200 g)")
                 layout_check('roast setup dialog with a plan', dlg)

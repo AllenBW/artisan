@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 
-from artisanlib.bean_plans import BeanPlans, CUE_MAX, clean, describe, level_index, scaled, seconds, summary
+from artisanlib.bean_plans import BeanPlans, CUE_MAX, clean, describe, level_index, note, scaled, seconds, summary
 
 PLAN = {
     'bean': 'Honduras  Pacavita Washed',
@@ -129,3 +129,23 @@ def test_scaled_to_another_batch_size() -> None:
     assert scaled(plan, 875)['fcs_time'] == 440
     # an absurd ratio from the history is held to between half and double
     assert scaled(plan, 1800, lambda w: {'roasts': 9, 'dry_time': 3000.0 if w == 1800 else 10.0, 'fcs_time': None})['dry_time'] == 690
+
+
+def test_lessons_and_the_note_for_a_roast() -> None:
+    plan = clean({**PLAN, 'lessons': [{'date': '2026-01-01', 'roast': '#6', 'text': 'An older one.'}, 'junk', {'text': '  '},
+        {'date': '2026-01-02', 'roast': '#7', 'text': 'It ran   fast. ' + 'x' * 1000}]})
+    assert plan is not None
+    assert [lesson['roast'] for lesson in plan['lessons']] == ['#6', '#7']
+    assert len(plan['lessons'][1]['text']) == 400
+    assert plan['lessons'][1]['text'].startswith('It ran fast. x')
+    # the roast setup shows the last lesson; a roast's notes get the targets and cues only
+    assert describe(plan)[-1].startswith('Last time (#7, 2026-01-02): It ran fast.')
+    line = note(plan)
+    assert line.startswith('Plan: 1200 g · charge at ET 195 · DRY END 5:45')
+    assert 'Drying: Keep all three elements on.' in line
+    assert 'Last time' not in line and 'Washed, 1400-1700 m' not in line
+    assert '\n' not in line
+    # scaled to another batch size, the note says so
+    assert "(times moved from the plan's 1200 g)" in note(scaled(plan, 1800))
+    assert 'lessons' not in (clean({'bean': 'B', 'lessons': 'none'}) or {})
+    assert note({'bean': 'B'}) == ''

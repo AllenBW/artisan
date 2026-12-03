@@ -390,6 +390,7 @@ def main() -> None:
         rep.check('roast archive', 'test roast committed and pushed', bool(alog_p) and f'roasts/{alog_p.name}' in files,
             f'{len(files)} files in the remote')
         rep.check('roast archive', 'tasting log committed and pushed', 'tasting-log.jsonl' in files)
+        rep.check('roast archive', 'bean plans committed and pushed', 'bean-plans.json' in files)
         rep.check('roast archive', 'roast history archived', sum(1 for f in files if f.startswith('roasts/')) > 1,
             f"{sum(1 for f in files if f.startswith('roasts/'))} roasts")
         stats['archive_commits'] = git_out('log', '--oneline', repo=remote).splitlines()[:5]

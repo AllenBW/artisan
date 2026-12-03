@@ -45,8 +45,8 @@ from PyQt6.QtGui import QResizeEvent, QFont, QFontMetrics
 from PyQt6.QtWidgets import (QApplication, QFrame, QLabel, QPushButton, QVBoxLayout, QHBoxLayout, QGridLayout,
     QDialog, QComboBox, QLineEdit, QListWidget, QListWidgetItem, QSizePolicy, QButtonGroup)
 
-from artisanlib.bean_plans import (BeanPlans, default_path as bean_plans_path, describe as describe_plan, scaled as scaled_plan,
-    summary as plan_summary)
+from artisanlib.bean_plans import (BeanPlans, default_path as bean_plans_path, describe as describe_plan, note as plan_note_text,
+    scaled as scaled_plan, summary as plan_summary)
 from artisanlib.element_lanes import ELEMENTS, ELEMENTS_EVENT_TYPE, ElementLanes, state_text
 from artisanlib.roast_history import RoastHistory, normalize_bean
 from artisanlib.roast_level import ROAST_LEVELS, ROAST_LEVEL_ETA_WARN, ROAST_LEVEL_ETA_SHOWN
@@ -203,6 +203,7 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
         # the roaster is never run without all three elements on at the start: every roast starts with them on
         self.elements:list[bool] = [True] * len(ELEMENTS)
         self.start_recorded = False # element state recorded at the start of the current recording
+        self.plan_noted = False # the plan the roast was roasted to is in the notes of the current recording
         self.guide_html = '' # the guide's text as last shown: read by the assistant's tools from their own thread
         self.guide_basis = '' # what the guide's targets are from ('plan for 1800 g', 'vs #160', ...): shown in its caption
         self.plan_cache:tuple[Any, dict[str, Any]]|None = None # the plan scaled to the batch size, and what it was scaled for
@@ -619,6 +620,7 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
         if qmc.flagstart != self.last_flagstart:
             self.last_flagstart = qmc.flagstart
             self.start_recorded = False
+            self.plan_noted = False
             self.cooldown_announced = False
             if qmc.flagstart: # every recording starts with all three on, also a second one without OFF and ON in between
                 self.set_elements([True] * len(ELEMENTS))
@@ -627,6 +629,10 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
         if qmc.flagstart and not self.start_recorded and qmc.timex:
             self.start_recorded = True
             self.record_elements(f'at start: {self.element_state_text()}')
+        # at DROP, what the roast was aimed at goes into its notes: the plan may be changed for the next roast
+        if qmc.flagstart and not self.plan_noted and qmc.timeindex[6] > 0:
+            self.plan_noted = True
+            self.note_plan()
         self.update_element_buttons()
         self.update_step_button()
         self.refresh_tiles()
@@ -649,6 +655,19 @@ class RoastAssist(QObject): # pyright: ignore[reportGeneralTypeIssues]
                 if style is not None:
                     style.unpolish(w)
                     style.polish(w)
+
+    # the plan the roast was roasted to, as a line of the roast's notes ('[plan] ...'), once per roast
+    def note_plan(self) -> None:
+        qmc = self.aw.qmc
+        try:
+            plan = self.plan_for(str(qmc.beans or '').strip(), self.weight_in_g())
+            line = f'[plan] {plan_note_text(plan)}' if plan else ''
+            notes = str(qmc.roastingnotes or '')
+            if line and line not in notes:
+                qmc.roastingnotes = (notes + '\n' if notes else '') + line
+                qmc.fileDirtySignal.emit()
+        except Exception as e: # pylint: disable=broad-except
+            _log.exception(e)
 
     # the plan for the bean at the batch size set, {} if there is none: its times moved to that size by what the roast
     # history says of the two sizes (kept until the bean, the weight, the plans or the history change)

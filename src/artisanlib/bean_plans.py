@@ -15,7 +15,8 @@
 #     "dev_time": "2:15",                          first crack to DROP
 #     "dtr_min": 20, "dtr_max": 25,                the drop window, in % of the roast time (both or neither)
 #     "level": "City",                             the roast level to drop at (Half City, City, City+, Full City)
-#     "cues": {"preheat": "...", "drying": "...", "maillard": "...", "development": "..."}
+#     "cues": {"preheat": "...", "drying": "...", "maillard": "...", "development": "..."},
+#     "lessons": [{"date": "2026-12-03", "roast": "#162", "text": "what the roast showed, and what to do next time"}]
 #   }]}
 #
 # Only "bean" is required. The guide takes its targets from the plan, else from the background roast, else from the
@@ -25,6 +26,11 @@
 # and first crack times by what the roast history says of the two sizes (the ratio of their median times), and
 # without enough roasts of both by a power of the weight ratio. The development time is kept: over 150 roasts on an
 # FZ94 it hardly moved with the batch size (2:18 at 875 g, 2:00 at 1800 g) while first crack went from 5:58 to 12:54.
+#
+# What is kept where. The plan is what to aim for next time, and its lessons are why: what earlier roasts of the bean
+# showed, newest last (the roast setup shows the last one, the agent sees all). What a roast was aimed at is kept with
+# that roast: at DROP the plan it was roasted to goes into the roast's notes (note()), so it is still there after the
+# plan was changed. The roast archive commits this file with the roasts, which keeps every version of a plan.
 #
 # The file is read when Artisan starts and each time the roast setup opens, never while the guide runs: the roast
 # folder may be on a network or cloud drive.
@@ -61,6 +67,8 @@ MAX_BYTES: Final[int] = 200_000 # a larger file is not a list of plans
 BEAN_MAX: Final[int] = 80 # characters
 ABOUT_MAX: Final[int] = 200
 CUE_MAX: Final[int] = 70 # two lines of the guide
+LESSON_MAX: Final[int] = 400 # characters of one lesson
+LESSONS_MAX: Final[int] = 30 # lessons kept per plan (the newest)
 PHASES: Final[tuple[str, ...]] = ('preheat', 'drying', 'maillard', 'development')
 SCALE_TOLERANCE: Final[float] = 0.10 # a batch within 10 % of the plan's batch size is roasted to the plan as written
 SCALE_MIN_ROASTS: Final[int] = 5 # roasts of a batch size needed for its median times to scale a plan
@@ -139,6 +147,13 @@ def clean(raw:dict[str, Any]) -> dict[str, Any]|None:
         kept = {phase: cue for phase, cue in kept.items() if cue}
         if kept:
             plan['cues'] = kept
+    lessons = raw.get('lessons')
+    if isinstance(lessons, list):
+        learned = [{'date': text(item.get('date'), 10), 'roast': text(item.get('roast'), 40), 'text': text(item.get('text'), LESSON_MAX)}
+            for item in lessons if isinstance(item, dict)]
+        learned = [item for item in learned if item['text']][-LESSONS_MAX:]
+        if learned:
+            plan['lessons'] = learned
     return plan
 
 
@@ -200,7 +215,18 @@ def describe(plan:dict[str, Any]) -> list[str]:
         cue = plan.get('cues', {}).get(phase)
         if cue:
             lines.append(f'{phase.capitalize()}: {cue}')
+    if plan.get('lessons'):
+        last = plan['lessons'][-1]
+        when = ', '.join(part for part in (last['roast'], last['date']) if part)
+        lines.append('Last time' + (f' ({when})' if when else '') + f": {last['text']}")
     return lines
+
+
+def note(plan:dict[str, Any]) -> str:
+    """The plan as one line for a roast's notes: its targets and the cue of each phase, without what it is and what
+    was learned before."""
+    trimmed = {key: value for key, value in plan.items() if key not in {'about', 'lessons'}}
+    return ' | '.join(describe(trimmed))
 
 
 def default_path(history_folder:str) -> str:

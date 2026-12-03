@@ -44,6 +44,7 @@ _log: Final[logging.Logger] = logging.getLogger(__name__)
 DEBOUNCE_MS: Final[int] = 8000 # saves come in bursts (autosave, then a save after the weigh-out)
 ROASTS_DIR: Final[str] = 'roasts'
 TASTING_FILE: Final[str] = 'tasting-log.jsonl'
+PLANS_FILE: Final[str] = 'bean-plans.json' # the roast plans per bean: every version of a plan is kept by the commits
 
 
 def git_executable() -> str|None:
@@ -95,6 +96,10 @@ class RoastArchive:
         threading.Thread(target=self.run, daemon=True, name='roast-archive').start()
 
     # ---- work (worker thread)
+
+    def plans_source(self) -> str|None:
+        plans = self.assist.plans.path if self.assist is not None else None
+        return plans if plans and os.path.isfile(plans) else None
 
     def sources(self) -> tuple[list[str], str|None]:
         files:list[str] = []
@@ -155,7 +160,18 @@ class RoastArchive:
             if not target.exists() or target.stat().st_size != st.st_size or int(target.stat().st_mtime) != int(st.st_mtime):
                 shutil.copy2(tasting, target)
                 tasting_changed = True
-        self.run_git('add', '--', ROASTS_DIR, *( [TASTING_FILE] if (Path(self.repo) / TASTING_FILE).exists() else []))
+        plans_changed = False
+        plans = self.plans_source()
+        if plans is not None:
+            try:
+                target = Path(self.repo) / PLANS_FILE
+                st = os.stat(plans)
+                if not target.exists() or target.stat().st_size != st.st_size or int(target.stat().st_mtime) != int(st.st_mtime):
+                    shutil.copy2(plans, target)
+                    plans_changed = True
+            except OSError as e:
+                _log.debug('roast archive: %s %s', plans, e)
+        self.run_git('add', '--', ROASTS_DIR, *(name for name in (TASTING_FILE, PLANS_FILE) if (Path(self.repo) / name).exists()))
         if self.run_git('diff', '--cached', '--quiet').returncode == 0:
             return self.push_if_ahead()
         parts = []
@@ -165,6 +181,8 @@ class RoastArchive:
             parts.append(f'update {len(changed)} roast' + ('s' if len(changed) != 1 else ''))
         if tasting_changed:
             parts.append('tastings')
+        if plans_changed:
+            parts.append('bean plans')
         message = '; '.join(parts) or 'update'
         commit = self.run_git('commit', '-m', message[:200])
         if commit.returncode != 0:

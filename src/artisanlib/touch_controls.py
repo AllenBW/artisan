@@ -33,7 +33,7 @@ import logging
 from typing import override, Final, Any, TYPE_CHECKING
 
 from PyQt6.QtCore import Qt, QObject, QEvent, QTimer, QSettings, QRectF, QPointF, pyqtSignal
-from PyQt6.QtGui import QAction, QColor, QPainter, QPen, QPaintEvent, QPalette
+from PyQt6.QtGui import QAction, QColor, QPainter, QPen, QPaintEvent, QPalette, QPolygonF
 from PyQt6.QtWidgets import (QApplication, QWidget, QFrame, QLabel, QPushButton, QVBoxLayout, QHBoxLayout, QGridLayout,
     QBoxLayout, QSizePolicy, QMessageBox, QScrollArea, QToolButton)
 
@@ -583,37 +583,38 @@ class TouchControls(QObject): # pyright: ignore[reportGeneralTypeIssues]
                 if frame.isVisible() and aw.qmc.device_name_subst(name).strip().lower() in names:
                     frame.setVisible(False)
 
-    # the lines drawn on the graph, as the legend names them: (how the line looks, its colour, what it is). The
-    # curves first, then the background roast's (dashed), the fan's and the drum's steps and the elements' bars
-    def legend_items(self) -> list[tuple[str, str, str]]:
+    # the lines drawn on the graph, as the legend names them: (how the line looks, its colour, what it is, its row).
+    # One row for this roast's curves, one for the background roast's (dashed), one for the fan's and the drum's steps
+    # and the elements' bars
+    def legend_items(self) -> list[tuple[str, str, str, int]]:
         aw, qmc = self.aw, self.aw.qmc
-        items:list[tuple[str, str, str]] = []
+        items:list[tuple[str, str, str, int]] = []
         try:
             if qmc.BTcurve:
-                items.append(('thick', str(qmc.palette['bt']), 'BT beans'))
+                items.append(('thick', str(qmc.palette['bt']), 'BT beans', 0))
             if qmc.ETcurve:
-                items.append(('solid', str(qmc.palette['et']), 'ET air'))
+                items.append(('solid', str(qmc.palette['et']), 'ET air', 0))
             if qmc.DeltaBTflag:
-                items.append(('solid', str(qmc.palette['deltabt']), 'ΔBT rise/min'))
+                items.append(('solid', str(qmc.palette['deltabt']), 'ΔBT rise/min', 0))
             if qmc.DeltaETflag:
-                items.append(('solid', str(qmc.palette['deltaet']), 'ΔET rise/min'))
+                items.append(('solid', str(qmc.palette['deltaet']), 'ΔET rise/min', 0))
             for i in range(len(qmc.extradevices)):
                 for shown, colors, names in ((aw.extraCurveVisibility1, qmc.extradevicecolor1, qmc.extraname1),
                         (aw.extraCurveVisibility2, qmc.extradevicecolor2, qmc.extraname2)):
                     if i < len(shown) and shown[i] and i < len(colors) and i < len(names):
-                        items.append(('thin', str(colors[i]), qmc.device_name_subst(names[i]).strip()))
+                        items.append(('thin', str(colors[i]), qmc.device_name_subst(names[i]).strip(), 0))
             if qmc.background and qmc.backgroundpath:
                 bg = self.assist.background_entry()
                 name = f"#{bg['name'].split(' ')[0]}" if bg is not None else 'Background'
-                if qmc.backgroundBTcurve:
-                    items.append(('dashed', str(qmc.backgroundbtcolor), f'{name} BT'))
-                if qmc.backgroundETcurve:
-                    items.append(('dashed', str(qmc.backgroundmetcolor), f'{name} ET'))
+                for drawn, color, what in ((qmc.backgroundBTcurve, qmc.backgroundbtcolor, 'BT'), (qmc.backgroundETcurve, qmc.backgroundmetcolor, 'ET'),
+                        (qmc.DeltaBTBflag, qmc.backgrounddeltabtcolor, 'ΔBT'), (qmc.DeltaETBflag, qmc.backgrounddeltaetcolor, 'ΔET')):
+                    if drawn:
+                        items.append(('dashed', str(color), f'{name} {what}', 1))
             for s in self.sections:
                 if s.n < len(qmc.showEtypes) and qmc.showEtypes[s.n]:
-                    items.append(('step', s.event_color(), s.name))
+                    items.append(('step', s.event_color(), s.name, 2))
             if self.assist.elements_bar.isVisible():
-                items.append(('bar', '#e05a3c', 'Element on'))
+                items.append(('bar', '#e05a3c', 'Element on', 2))
         except Exception as e: # pylint: disable=broad-except
             _log.debug(e)
         return items
@@ -762,7 +763,8 @@ class TouchControls(QObject): # pyright: ignore[reportGeneralTypeIssues]
         qmc.palette['bt'] = qmc.backgroundbtcolor = color['bt']
         qmc.palette['et'] = qmc.backgroundmetcolor = color['et']
         qmc.palette['deltabt'] = qmc.backgrounddeltabtcolor = color['deltabt']
-        qmc.BTbacklinestyle = qmc.ETbacklinestyle = '--'
+        qmc.backgrounddeltaetcolor = str(qmc.palette.get('deltaet', qmc.backgrounddeltaetcolor))
+        qmc.BTbacklinestyle = qmc.ETbacklinestyle = qmc.BTBdeltalinestyle = qmc.ETBdeltalinestyle = '--'
         qmc.backgroundalpha = max(float(qmc.backgroundalpha), 0.6)
         if qmc.extradevicecolor1:
             qmc.extradevicecolor1[0] = color['extra']
@@ -772,6 +774,7 @@ class TouchControls(QObject): # pyright: ignore[reportGeneralTypeIssues]
         for tag in ('bt', 'et'):
             aw.lcdpaletteB[tag], aw.lcdpaletteF[tag] = color[tag], '#ffffff'
         aw.updateLCDcolors()
+        aw.updateLCDproperties() # the extra readings' captions take the colour of their curve
         qmc.legendloc = 0 # Artisan's own legend, shown over the graph after a roast: the legend row names the lines
 
     # thicker main curves, temperature and time axes fitted to this machine's roasts, sliders snapping to the step
@@ -799,28 +802,43 @@ class TouchControls(QObject): # pyright: ignore[reportGeneralTypeIssues]
 
 class GraphLegend(QWidget):
     """What each line on the graph is: a sample of the line as it is drawn (thick, thin, dashed, stepped, a bar) in its
-    colour, and its name in the text colour. Painted in two rows over the width it is given; a name that does not fit
-    is cut short."""
+    colour, and its name in the text colour. Painted in three rows over the width it is given: this roast's curves,
+    the background roast's, and the controls. A name that does not fit is cut short."""
+
+    ROWS: Final[int] = 3
+    GAP: Final[int] = 8 # pixels of a column that are neither sample nor name: between the two, and after the name
 
     def __init__(self, mm:float) -> None:
         super().__init__()
         self.setObjectName('graph_legend')
-        self.items:list[tuple[str, str, str]] = []
+        self.items:list[tuple[str, str, str, int]] = []
         font = self.font()
         font.setPixelSize(max(9, int(round(9 * mm * 0.24))))
         self.setFont(font)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-        self.setFixedHeight(2 * self.fontMetrics().lineSpacing() + 4)
+        self.setFixedHeight(self.ROWS * self.fontMetrics().lineSpacing() + 4)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
 
-    def set_items(self, items:list[tuple[str, str, str]]) -> None:
+    def set_items(self, items:list[tuple[str, str, str, int]]) -> None:
         if items != self.items:
             self.items = items
-            self.setToolTip(', '.join(name for _, _, name in items))
+            self.setToolTip(', '.join(name for _, _, name, _ in items))
             self.update()
 
     def labels(self) -> list[str]:
-        return [name for _, _, name in self.items]
+        return [name for _, _, name, _ in self.items]
+
+    # the names that are painted cut short, at the width the legend has now
+    def cut_short(self) -> list[str]:
+        columns = max((sum(1 for item in self.items if item[3] == row) for row in range(self.ROWS)), default=0)
+        if not columns:
+            return []
+        metrics = self.fontMetrics()
+        text_w = self.width() / columns - self.sample_width(self.width() / columns) - self.GAP
+        return [name for _, _, name, _ in self.items if metrics.horizontalAdvance(name) > text_w]
+
+    def sample_width(self, column_w:float) -> float:
+        return min(1.3 * self.fontMetrics().lineSpacing(), 0.25 * column_w)
 
     @override
     def paintEvent(self, a0:QPaintEvent|None) -> None: # pylint: disable=invalid-name,unused-argument
@@ -830,12 +848,14 @@ class GraphLegend(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         metrics = self.fontMetrics()
         line_h = metrics.lineSpacing()
-        columns = (len(self.items) + 1) // 2
+        columns = max(sum(1 for item in self.items if item[3] == row) for row in range(self.ROWS))
         column_w = self.width() / columns
-        sample_w = min(1.8 * line_h, 0.3 * column_w)
+        sample_w = self.sample_width(column_w)
         text_color = self.palette().color(QPalette.ColorRole.WindowText)
-        for i, (kind, color, name) in enumerate(self.items):
-            x, y = (i % columns) * column_w, 2 + (i // columns) * line_h
+        placed = [0] * self.ROWS
+        for kind, color, name, row in self.items:
+            x, y = placed[row] * column_w, 2 + row * line_h
+            placed[row] += 1
             mid = y + line_h / 2
             pen = QPen(QColor(color))
             pen.setWidthF({'thick': 4.0, 'solid': 2.5, 'thin': 1.5, 'dashed': 2.0, 'step': 2.0, 'bar': line_h * 0.55}.get(kind, 2.0))
@@ -846,12 +866,12 @@ class GraphLegend(QWidget):
             painter.setPen(pen)
             if kind == 'step':
                 low, high, half = mid + line_h * 0.22, mid - line_h * 0.22, x + sample_w / 2
-                painter.drawPolyline([QPointF(x, low), QPointF(half, low), QPointF(half, high), QPointF(x + sample_w, high)])
+                painter.drawPolyline(QPolygonF([QPointF(x, low), QPointF(half, low), QPointF(half, high), QPointF(x + sample_w, high)]))
             else:
                 painter.drawLine(QPointF(x, mid), QPointF(x + sample_w, mid))
             painter.setPen(text_color)
-            text_w = max(0.0, column_w - sample_w - 10)
-            painter.drawText(QRectF(x + sample_w + 5, y, text_w, line_h), int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft),
+            text_w = max(0.0, column_w - sample_w - self.GAP)
+            painter.drawText(QRectF(x + sample_w + self.GAP / 2, y, text_w, line_h), int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft),
                 metrics.elidedText(name, Qt.TextElideMode.ElideRight, int(text_w)))
         painter.end()
 
